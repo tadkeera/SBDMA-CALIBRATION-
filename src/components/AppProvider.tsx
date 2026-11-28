@@ -140,8 +140,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
           value: result.user.username,
           updatedAt: new Date().toISOString(),
         });
-        // mirror identity locally for offline display only
-        await db().users.put(account);
+        // The session itself is the only local copy of an identity: the account register
+        // lives in PostgreSQL, and mirroring it into IndexedDB was the duplicate that
+        // drifted and crashed the Control Center (see `core/db/database.ts`, version 2).
         return account;
       } catch (error) {
         if (error instanceof ApiError) {

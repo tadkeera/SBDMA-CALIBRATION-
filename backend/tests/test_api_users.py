@@ -429,14 +429,43 @@ async def test_unknown_user_is_404_not_500(client, prepared_db):
     assert response.status_code == 404
 
 
-async def test_roles_endpoint_marks_approver_roles_unassignable(client, prepared_db):
+async def test_roles_endpoint_offers_the_approver_role_to_an_administrator(client, prepared_db):
+    """2.4.2 — the flag follows the rule the laboratory set in 2.4.0.
+
+    Until 2.4.0 only a super administrator could hand out approval authority, and this test
+    asserted that the role list marked ``QA_APPROVER`` unassignable for everyone else. The
+    laboratory then decided (2.4.0, restated in 2.4.2) that an administrator of accounts may
+    award the signature — and the list kept refusing to offer it, so the create form
+    disabled the option the server would have accepted. The flag and the write path must
+    answer the same question the same way.
+    """
     admin = await _admin(client)
     response = await client.get("/api/v1/users/roles", headers=admin["hash"])
     assert response.status_code == 200
     roles = {r["code"]: r for r in response.json()["data"]}
-    assert roles["QA_APPROVER"]["assignable"] is False
+    assert roles["QA_APPROVER"]["assignable"] is True
     assert roles["ANALYST"]["assignable"] is True
     assert "calibration.approve" in roles["QA_APPROVER"]["permissions"]
+    # what is still refused is a role *above* the actor — and the bench cannot read the
+    # user register at all, which is the first of those two limits
+    bench = await _login(client, "supervisor.phys")
+    assert (await client.get("/api/v1/users/roles", headers=bench["hash"])).status_code == 403
+
+
+async def test_a_lower_office_does_not_see_a_higher_role_as_assignable(client, prepared_db):
+    """An administrator outranks QA on paper — but ``QA_APPROVER`` carries a signature, and
+    conferring a signature is ``authority.grant``, not rank. Both facts are tested where they
+    belong: the rank in ``assert_role_assignable``, the grant in ``_assert_can_assign``."""
+    session = await _login(client, "sys.admin")
+    # a system administrator does not hold calibration.approve itself ...
+    me = (await client.get("/api/v1/auth/me", headers=session["hash"])).json()["data"]
+    assert "calibration.approve" not in me["permissions"]
+    # ... and is nonetheless allowed to confer it, because it holds authority.grant
+    listed = {
+        r["code"]: r
+        for r in (await client.get("/api/v1/users/roles", headers=session["hash"])).json()["data"]
+    }
+    assert listed["QA_APPROVER"]["assignable"] is True
 
 
 async def test_ip_throttle_fires_before_the_account_lockout(client, prepared_db):

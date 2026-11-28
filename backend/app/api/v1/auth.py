@@ -4,7 +4,13 @@ from fastapi import APIRouter, Request, Response
 
 from app.api.deps import PrincipalDep, SessionDep, client_ip
 from app.core.config import get_settings
-from app.core.exceptions import AuthenticationError
+from app.core.exceptions import (
+    AuthenticationError,
+    ConflictError,
+    NotFoundError,
+    PermissionDeniedError,
+)
+from app.core.rbac import ROLE_PERMISSIONS
 from app.schemas.auth import (
     ChangePasswordRequest,
     LoginRequest,
@@ -12,6 +18,7 @@ from app.schemas.auth import (
     MfaCodeRequest,
     MfaDisableRequest,
     MfaRecoveryRequest,
+    SignInAsRequest,
 )
 from app.schemas.common import ok
 from app.services.auth_service import AuthService, permissions_for_roles
@@ -71,6 +78,106 @@ async def login(payload: LoginRequest, request: Request, response: Response, ses
                 # the client needs this to route straight to enrolment instead of
                 # stumbling into 403s on every page
                 "mfa_enrolment_required": principal.mfa_enrolment_required,
+            },
+        }
+    )
+
+
+@router.post("/sign-in-as", summary="تسجيل الدخول بالنيابة عن حساب آخر (للمسؤول)")
+async def sign_in_as(
+    payload: SignInAsRequest,
+    request: Request,
+    response: Response,
+    session: SessionDep,
+    principal: PrincipalDep,
+):
+    """Switch the browser's session to another account, with both identities audited.
+
+    Why this exists: a super administrator signs a calibration, and the next step belongs
+    to the laboratory supervisor. Without a switch, the administrator either shares the
+    supervisor's password (nobody should) or cannot demonstrate the workflow at all. The
+    switch requires the administrator's *own* password and second factor, refuses an
+    account that carries an electronic signature (a signature belongs to a person, it
+    cannot be borrowed), refuses a role above the actor's own, and records
+    ``SIGN_IN_ON_BEHALF`` in the chain.
+    """
+    from sqlalchemy import func, select
+
+    from app.models.rbac import User
+    from app.services.user_service import role_confers_signoff
+
+    principal.require("users.manage")
+
+    target = (
+        await session.execute(
+            select(User).where(
+                func.lower(User.username) == payload.username,
+                User.deleted_at.is_(None),
+            )
+        )
+    ).scalars().first()
+    if target is None:
+        raise AuthenticationError(
+            message_ar="الحساب غير موجود", message_en="No such account"
+        )
+    if not target.is_active:
+        raise AuthenticationError(
+            message_ar="الحساب معطَّل — فعّله أولاً", message_en="That account is disabled — enable it first"
+        )
+    if target.must_change_password:
+        raise ConflictError(
+            message_ar="الحساب ما زال يحمل كلمة مرور مؤقتة — عليه تغييرها أولاً",
+            message_en="That account still carries a temporary password — it must change it first",
+        )
+    for role in target.roles:
+        principal.assert_role_assignable(role.code)
+        if role_confers_signoff(role.code) or "authority.grant" in ROLE_PERMISSIONS.get(role.code, ()):
+            raise PermissionDeniedError(
+                message_ar=(
+                    "لا يجوز الدخول بالنيابة عن حساب يحمل توقيع اعتماد أو سلطة منحه — "
+                    "التوقيع شخصي ولا يُستعار"
+                ),
+                message_en=(
+                    "A session cannot be borrowed for an account that carries an approval "
+                    "signature or the authority to confer one"
+                ),
+                field="username",
+            )
+
+    actor = (await session.execute(select(User).where(User.id == principal.user_id))).scalars().first()
+    if actor is None:
+        raise NotFoundError()
+
+    service = AuthService(session)
+    user, switched, tokens = await service.authenticate(
+        username=payload.username,
+        password=payload.password,
+        totp_code=payload.totp_code,
+        ip=client_ip(request),
+        user_agent=request.headers.get("user-agent"),
+        actor=actor,
+    )
+    await session.commit()
+    _set_auth_cookies(response, tokens)
+    return ok(
+        {
+            "access_token": tokens["access_token"],
+            "token_type": "bearer",
+            "expires_in": int(tokens["expires_in"]),
+            "on_behalf_of": {
+                "actor": principal.username,
+                "reason": payload.reason,
+            },
+            "user": {
+                "id": str(user.id),
+                "username": user.username,
+                "full_name_ar": user.full_name_ar,
+                "full_name_en": user.full_name_en,
+                "roles": switched.roles,
+                "permissions": sorted(switched.permissions),
+                "department_id": str(user.department_id) if user.department_id else None,
+                "must_change_password": user.must_change_password,
+                "mfa_enrolment_required": switched.mfa_enrolment_required,
             },
         }
     )

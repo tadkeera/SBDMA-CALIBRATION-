@@ -1,10 +1,12 @@
 'use client';
 
+import { useRouter } from 'next/navigation';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   KeyRound,
   Lock,
   LockOpen,
+  LogIn,
   Search,
   ShieldAlert,
   ShieldCheck,
@@ -25,7 +27,11 @@ import { ApiError, api, type ServerManagedUser, type ServerRoleOption } from '@/
  * options clearly instead of hiding them — an operator who cannot see why an
  * action is unavailable will keep retrying it, and "why" is an audit question.
  */
+/** Roles whose session is not delegable: an approval signature belongs to a person. */
+const SIGNATURE_ROLES = new Set(['QA_APPROVER', 'SUPER_ADMIN']);
+
 export default function UsersPage() {
+  const router = useRouter();
   const { t, lang, notify, can, user: me } = useApp();
   const allowed = can('users.manage');
 
@@ -38,6 +44,9 @@ export default function UsersPage() {
 
   const [createOpen, setCreateOpen] = useState(false);
   const [target, setTarget] = useState<ServerManagedUser | null>(null);
+  // the switch dialog: reach a screen only another account can reach, without ever being
+  // told that account's password out of band
+  const [switchTo, setSwitchTo] = useState<ServerManagedUser | null>(null);
 
   const load = useCallback(async () => {
     if (!allowed) {
@@ -225,10 +234,30 @@ export default function UsersPage() {
                           : '—'}
                       </td>
                       <td>
-                        <button className="btn btn-ghost" onClick={() => setTarget(row)} disabled={isMe}>
-                          <UserCog size={15} />
-                          {t('إدارة', 'Manage')}
-                        </button>
+                        <div className="flex flex-wrap gap-1.5">
+                          <button className="btn btn-ghost" onClick={() => setTarget(row)} disabled={isMe}>
+                            <UserCog size={15} />
+                            {t('إدارة', 'Manage')}
+                          </button>
+                          {/* A session may not be borrowed for an account carrying a
+                              signature (the API refuses it): the signature is the person's. */}
+                          {!isMe &&
+                            row.is_active &&
+                            !row.must_change_password &&
+                            !row.roles.some((code) => SIGNATURE_ROLES.has(code)) && (
+                              <button
+                                className="btn btn-ghost"
+                                onClick={() => setSwitchTo(row)}
+                                title={t(
+                                  'تنفيذ خطوة لا يملكها حسابك — بكلمة مرور ذلك الحساب، ويُدوَّن في سجل التدقيق',
+                                  'Perform a step your account cannot — with that account’s password, audited',
+                                )}
+                              >
+                                <LogIn size={15} />
+                                {t('الدخول به', 'Sign in as')}
+                              </button>
+                            )}
+                        </div>
                       </td>
                     </tr>
                   );
@@ -251,6 +280,22 @@ export default function UsersPage() {
               t('أُنشئ الحساب — عليه تغيير كلمة المرور عند أول دخول', 'Account created — must change password at first sign-in'),
             );
             setCreateOpen(false);
+          }}
+        />
+      )}
+
+      {switchTo && (
+        <SignInAsDialog
+          target={switchTo}
+          onClose={() => setSwitchTo(null)}
+          onSwitched={async () => {
+            setSwitchTo(null);
+            notify(
+              'success',
+              t('انتقلت الجلسة إلى الحساب الآخر', 'The session switched'),
+              t('سُجّل الدخول بالنيابة في سجل التدقيق.', 'The sign-in on behalf was written to the audit trail.'),
+            );
+            router.replace('/');
           }}
         />
       )}
@@ -364,8 +409,8 @@ function CreateUserDialog({
         <Field
           label={t('الأدوار', 'Roles')}
           hint={t(
-            'الأدوار المعطاة لا يمكن منحها إلا إذا كنت تحمل صلاحياتها. أدوار الاعتماد محجوبة عن مسؤول الحسابات لحماية فصل المهام.',
-            'You can only grant roles whose permissions you hold. Approval roles are blocked for account administrators to protect separation of duties.',
+            'لا يُمنح دور إلا بما تملكه من صلاحيات. ودور معتمد ضمان الجودة يمنحه من يحمل authority.grant — المدير الأعلى ومسؤول النظام وضمان الجودة — ويبقى فصل المهام على مستوى التشغيل: لا أحد يعتمد تشغيلاً نفّذه.',
+            'You may only grant what you hold. The QA approver role is conferred by an office holding authority.grant — super administrator, system administrator or QA — and segregation of duties still holds at run level: nobody approves a run they executed.',
           )}
         >
           <RoleChecklist
@@ -468,7 +513,10 @@ function ManageUserDialog({
 
         <Field
           label={t('الأدوار', 'Roles')}
-          hint={t('لا يمكنك تعديل أدوارك أنت، ولا منح دور أعلى من رتبتك.', 'You cannot edit your own roles, nor grant a role above your rank.')}
+          hint={t(
+            'لا تعدّل أدوارك أنت، ولا تمنح دوراً أعلى من رتبتك. منح دور الاعتماد يحتاج authority.grant، وفصل المهام يبقى على مستوى التشغيل.',
+            'You cannot edit your own roles or grant one above your rank. Conferring the approval role needs authority.grant, and segregation of duties still holds at run level.',
+          )}
         >
           <RoleChecklist
             roles={roles}
@@ -636,5 +684,110 @@ function RoleChecklist({
         );
       })}
     </div>
+  );
+}
+
+// ─────────────────────────── switch session ───────────────────────────────── //
+
+/**
+ * Re-authenticate as another account.
+ *
+ * The password belongs to the *target* — this is not a way to bypass it, it is a way to stop
+ * sharing it. The server refuses a target that carries an approval signature or that is
+ * disabled, records ``SIGN_IN_ON_BEHALF`` with both people named, and the resulting session
+ * carries the target's permissions and nothing else.
+ */
+function SignInAsDialog({
+  target,
+  onClose,
+  onSwitched,
+}: {
+  target: ServerManagedUser;
+  onClose: () => void;
+  onSwitched: () => Promise<void> | void;
+}) {
+  const { t, notify, lang } = useApp();
+  const [password, setPassword] = useState('');
+  const [code, setCode] = useState('');
+  const [reason, setReason] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const submit = async () => {
+    if (busy) return;
+    setError(null);
+    if (reason.trim().length < 8) {
+      setError(t('اكتب سبب الانتقال (8 أحرف على الأقل).', 'Write why (8 characters or more).'));
+      return;
+    }
+    setBusy(true);
+    try {
+      await api.signInAs({
+        username: target.username,
+        password,
+        totp_code: code || undefined,
+        reason: reason.trim(),
+      });
+      await onSwitched();
+    } catch (cause) {
+      setError(cause instanceof ApiError ? cause.text(lang) : String(cause));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Modal
+      open
+      title={`${t('الدخول بحساب', 'Sign in as')} — ${target.username}`}
+      onClose={onClose}
+      footer={
+        <>
+          <button className="btn btn-ghost" onClick={onClose} disabled={busy}>
+            {t('إلغاء', 'Cancel')}
+          </button>
+          <button className="btn btn-primary" onClick={() => void submit()} disabled={busy || !password}>
+            <LogIn size={15} /> {busy ? t('جارٍ الانتقال…', 'Switching…') : t('انتقل إلى هذا الحساب', 'Switch to this account')}
+          </button>
+        </>
+      }
+    >
+      <div className="space-y-2.5">
+        <p className="rounded-lg px-3 py-2 text-[11px]" style={{ background: 'var(--brand-soft)', color: 'var(--brand)' }}>
+          {t(
+            'هذا ليس تصعيداً للصلاحيات: الجلسة الجديدة تحمل صلاحيات الحساب الهدف وحده، ويُسجَّل دخولك بالنيابة في سجل التدقيق.',
+            'This is not a privilege escalation: the new session carries the target’s permissions only, and the switch is written to the audit trail.',
+          )}
+        </p>
+        <Field label={t('كلمة مرور ذلك الحساب', 'That account’s password')}>
+          <input
+            className="input"
+            type="password"
+            value={password}
+            onChange={(event) => setPassword(event.target.value)}
+            dir="ltr"
+            autoComplete="current-password"
+          />
+        </Field>
+        <Field label={t('رمز التحقق (إن كان مفعّلاً)', 'One-time code (if enrolled)')}>
+          <input
+            className="input"
+            value={code}
+            onChange={(event) => setCode(event.target.value)}
+            dir="ltr"
+            inputMode="numeric"
+            autoComplete="one-time-code"
+          />
+        </Field>
+        <Field label={t('سبب الانتقال (سجل التدقيق)', 'Why (audit trail)')}>
+          <input className="input" value={reason} onChange={(event) => setReason(event.target.value)} />
+        </Field>
+        {error && (
+          <p className="flex items-start gap-2 text-[11.5px]" style={{ color: 'var(--fail)' }}>
+            <ShieldAlert size={13} className="mt-0.5 shrink-0" /> {error}
+          </p>
+        )}
+      </div>
+    </Modal>
   );
 }

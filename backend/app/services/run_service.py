@@ -454,6 +454,13 @@ class RunService:
 
         run.overall_status = outcome.overall
         run.completed_at = datetime.now(timezone.utc)
+        instrument = await self.session.get(Instrument, run.instrument_id)
+        # The run is filed under the *unit's* department, never the signer's. A supervisor
+        # who holds no department of its own used to stamp the run with NULL, and a run
+        # filed under no department is invisible in every bench queue — nobody sees the unit
+        # in their list, so nobody reviews it. That is the complaint 2.4.2 fixes.
+        if instrument is not None and instrument.department_id is not None:
+            run.department_id = instrument.department_id
         run.revision += 1
 
         await self.audit.record(
@@ -479,11 +486,11 @@ class RunService:
         # A saved calibration is a request for two signatures. Notifying only at that
         # point — after the results are stored — means a notice never refers to a run
         # that failed to save.
-        instrument_row = await self.session.get(Instrument, run.instrument_id)
+        instrument_row = instrument
         await ApprovalNoticeService(self.session).run_executed(
             run_id=run.id,
             execution_code=run.execution_code,
-            department_id=run.department_id,
+            department_id=instrument.department_id,
             instrument_label=_unit_label(instrument_row),
             overall=outcome.overall,
             test_codes=[t.code for t in scoped],

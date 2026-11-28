@@ -121,6 +121,20 @@ class ApprovalNoticeService:
                 scoped.append(user)
         return scoped
 
+    async def _reviewers(self, *, department_id: uuid.UUID | None) -> list[User]:
+        """The office that signs the technical review.
+
+        Not only ``SUPERVISOR``: QA and the administrator of accounts hold
+        ``calibration.review`` too, and they can legitimately sign the first stage (the
+        laboratory's own rule is that an administrator may carry out quality work, it just
+        cannot sign its *own* run). A bench supervisor who was never the reviewer of a run
+        is a real way for the laboratory to lose a workflow, so the notice goes to every
+        office that can act — the run itself still enforces segregation of duties.
+        """
+        return await self._users_with_permission(
+            "calibration.review", department_id=department_id
+        )
+
     # ──────────────────────────────── writing ─────────────────────────────── #
 
     async def _notify(
@@ -207,9 +221,7 @@ class ApprovalNoticeService:
             "tests": test_codes,
             "actor": actor_label,
         }
-        supervisors = await self._users_with_permission(
-            "calibration.review", department_id=department_id, roles=frozenset({"SUPERVISOR"})
-        )
+        supervisors = await self._reviewers(department_id=department_id)
         approvers = await self._users_with_permission(
             "calibration.approve", department_id=department_id, roles=frozenset({"QA_APPROVER"})
         )
@@ -219,7 +231,7 @@ class ApprovalNoticeService:
             run_id=run_id,
             stage=STAGE_SUPERVISOR,
             severity="warning",
-            title_ar=f"معايرة بانتظار مراجعتك: {execution_code}",
+            title_ar=f"معايرة بانتظار المراجعة الفنية: {execution_code}",
             title_en=f"Calibration awaiting your review: {execution_code}",
             body_ar=(
                 f"سجّل {actor_label} تشغيل معايرة على {instrument_label} وحالته {overall}. "
@@ -283,12 +295,12 @@ class ApprovalNoticeService:
             run_id=run_id,
             stage=STAGE_QA,
             severity="warning",
-            title_ar=f"اعتماد ضمان الجودة مطلوب: {execution_code}",
-            title_en=f"QA approval required: {execution_code}",
+            title_ar=f"مراجعة فنية بانتظار الاعتماد: {execution_code}",
+            title_en=f"Technical review awaiting approval: {execution_code}",
             body_ar=(
                 f"وقّع {reviewer_label} المراجعة الفنية للتشغيل {execution_code} على "
-                f"{instrument_label} ({overall}). التشغيل بانتظار اعتمادك؛ بعده تُقفل "
-                "النتائج وتُتاح الشهادة الرسمية دون علامة مسودة."
+                f"{instrument_label} ({overall}). التشغيل بانتظار اعتماد ضمان الجودة؛ بعده "
+                "تُقفل النتائج وتُتاح الشهادة الرسمية دون علامة مسودة."
             ),
             payload=payload,
             skip_user_id=actor_id,

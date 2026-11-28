@@ -551,6 +551,34 @@ export interface ServerRoleOption {
   assignable: boolean;
 }
 
+/** One permission the server enforces, as the matrix screen lists it. */
+export interface ServerPermission {
+  code: string;
+  name_ar: string;
+  name_en: string;
+  group: string;
+  is_signature: boolean;
+}
+
+/** One role with the permissions it actually carries. */
+export interface ServerRoleMatrix {
+  code: string;
+  name_ar: string;
+  name_en: string;
+  rank: number;
+  /** what requests actually get today: the code baseline plus what was granted */
+  permissions: string[];
+  /** the floor the deployed policy requires; it cannot be withdrawn from a screen */
+  baseline: string[];
+  /** granted from the matrix on top of the baseline */
+  granted: string[];
+}
+
+export interface ServerPermissionMatrix {
+  permissions: ServerPermission[];
+  roles: ServerRoleMatrix[];
+}
+
 export interface ServerTestStatus {
   test_code: string;
   name_ar: string;
@@ -942,6 +970,30 @@ export const api = {
     return request<ServerManagedUser[]>(`/users${suffix}`);
   },
   roleOptions: () => request<ServerRoleOption[]>('/users/roles'),
+  /**
+   * Re-authenticate as another account to reach a screen only it can reach. The caller
+   * supplies the *target's* password and code; the actor is recorded in the audit chain.
+   */
+  signInAs: (body: {
+    username: string;
+    password: string;
+    totp_code?: string;
+    reason: string;
+  }) => request<{ on_behalf_of: { actor: string; reason: string }; user: { username: string } }>(
+    '/auth/sign-in-as',
+    { method: 'POST', body: JSON.stringify(body) },
+  ),
+  /** The whole role → permission matrix, and the catalogue of permissions. */
+  permissionMatrix: () => request<ServerPermissionMatrix>('/users/permissions'),
+  /**
+   * Replace one role's permission list. The reason is mandatory and lands in the audit
+   * chain: a permission is a control, not a preference.
+   */
+  setRolePermissions: (roleCode: string, permissions: string[], reason: string) =>
+    request<{ code: string; permissions: string[]; added: string[]; removed: string[] }>(
+      `/users/roles/${encodeURIComponent(roleCode)}/permissions`,
+      { method: 'PUT', body: JSON.stringify({ permissions, reason }) },
+    ),
   /**
    * Creating an identity is a GxP event, so the reason travels as a query
    * parameter and is stored in the audit chain verbatim.

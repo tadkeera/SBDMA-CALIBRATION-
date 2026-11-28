@@ -14,7 +14,11 @@ spec:
       securityContext: { runAsNonRoot: true, runAsUser: 1001 }
       containers:
         - name: worker
+<<<<<<< HEAD
           image: ghcr.io/tadkeera/sbdma-calibration-api:2.4.1
+=======
+          image: ghcr.io/tadkeera/sbdma-calibration-api:2.4.2
+>>>>>>> 690f29e (release 2.4.2: role matrix, approver creation, and a run the supervisor can actually see)
           command: ['celery', '-A', 'app.worker.celery_app:celery_app', 'worker', '-l', 'INFO', '--concurrency=4', '--max-tasks-per-child=200']
           envFrom:
             - secretRef: { name: sbdma-secrets }
@@ -58,7 +62,11 @@ spec:
     spec:
       containers:
         - name: beat
+<<<<<<< HEAD
           image: ghcr.io/tadkeera/sbdma-calibration-api:2.4.1
+=======
+          image: ghcr.io/tadkeera/sbdma-calibration-api:2.4.2
+>>>>>>> 690f29e (release 2.4.2: role matrix, approver creation, and a run the supervisor can actually see)
           command: ['celery', '-A', 'app.worker.celery_app:celery_app', 'beat', '-l', 'INFO', '--schedule=/var/lib/celery/celerybeat-schedule']
           envFrom:
             - secretRef: { name: sbdma-secrets }

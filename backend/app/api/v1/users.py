@@ -14,6 +14,8 @@ from fastapi import APIRouter, Query, Request
 from app.api.deps import PrincipalDep, SessionDep, client_ip
 from app.schemas.auth import CreateUserRequest
 from app.schemas.common import ok
+from pydantic import BaseModel, Field
+
 from app.schemas.users import (
     ResetPasswordRequest,
     RevokeSessionsRequest,
@@ -50,6 +52,50 @@ async def list_users(
     )
 
 
+class RolePermissionsRequest(BaseModel):
+    """The complete permission list for one role, plus why it changed."""
+
+    permissions: list[str]
+    reason: str = Field(min_length=8, max_length=500)
+
+
+@router.get("/permissions", summary="مصفوفة الصلاحيات: الكتالوج والأدوار")
+async def permission_matrix(session: SessionDep, principal: PrincipalDep):
+    """Every permission the server knows, and what each role carries today.
+
+    The screen that shows this matrix is what the laboratory asked for: see all the
+    permissions, see which role holds which, and change the role's list — instead of
+    reading ``app/core/rbac.py``.
+    """
+    from app.services.rbac_service import RbacService
+
+    principal.require("settings.manage")
+    service = RbacService(session)
+    return ok({"permissions": await service.catalogue(), "roles": await service.matrix()})
+
+
+@router.put("/roles/{role_code}/permissions", summary="تحديد صلاحيات دور")
+async def set_role_permissions(
+    role_code: str,
+    payload: RolePermissionsRequest,
+    request: Request,
+    session: SessionDep,
+    principal: PrincipalDep,
+):
+    from app.services.rbac_service import RbacService
+
+    service = RbacService(session)
+    result = await service.set_role_permissions(
+        principal,
+        role_code=role_code,
+        permissions=payload.permissions,
+        reason=payload.reason,
+        ip=client_ip(request),
+    )
+    await session.commit()
+    return ok(result)
+
+
 @router.get("/roles", summary="الأدوار المتاحة وأولوياتها")
 async def list_roles(session: SessionDep, principal: PrincipalDep):
     """Roles the caller may hand out, with the permissions each one carries.
@@ -75,7 +121,12 @@ async def list_roles(session: SessionDep, principal: PrincipalDep):
                 "name_en": r.name_en,
                 "rank": r.rank,
                 "permissions": sorted(ROLE_PERMISSIONS.get(r.code, ())),
-                "assignable": r.rank <= my_rank and not role_confers_signoff(r.code),
+                # A role is assignable when it does not outrank the actor and, if it
+                # carries a signature, when the actor may confer one. Since 2.4.0 the
+                # administrators hold ``authority.grant``, so "administrators cannot create
+                # approvers" was a bug in this flag, not a rule.
+                "assignable": r.rank <= my_rank
+                and (not role_confers_signoff(r.code) or principal.has("authority.grant")),
             }
             for r in rows
         ]

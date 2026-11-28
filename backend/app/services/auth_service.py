@@ -59,6 +59,7 @@ class AuthService:
         totp_code: str | None = None,
         ip: str | None = None,
         user_agent: str | None = None,
+        actor: User | None = None,
     ) -> tuple[User, Principal, dict[str, str]]:
         user = await self._find_user(username)
         now = datetime.now(timezone.utc)
@@ -199,6 +200,29 @@ class AuthService:
         )
 
         tokens = await self._issue_tokens(user, principal, ip=ip, user_agent=user_agent)
+
+        # A *switch* (2.4.2): an administrator signed in on behalf of another account to
+        # reach a screen only that account can reach. The session is the target's, so every
+        # action is refused exactly as it would be for the target — but the audit names both
+        # people, because the person at the keyboard is the actor.
+        if actor is not None:
+            await self.audit.record(
+                action="SIGN_IN_ON_BEHALF",
+                entity_type="user",
+                entity_id=user.id,
+                actor_label=actor.username,
+                actor_id=actor.id,
+                role_label=Principal.build(
+                    user_id=actor.id,
+                    username=actor.username,
+                    roles=[r.code for r in actor.roles] or ["VIEWER"],
+                    department_id=actor.department_id,
+                ).primary_role,
+                department_id=user.department_id,
+                new_values={"username": user.username, "session_owner": user.username},
+                reason="تسجيل دخول بالنيابة لتنفيذ خطوة لا يملكها الحساب الأصلي",
+                ip_address=ip,
+            )
 
         await self.audit.record(
             action="LOGIN_SUCCESS",
