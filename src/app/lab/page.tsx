@@ -131,7 +131,20 @@ export default function LabPage() {
           ),
         ]);
         setSource(stamp);
-        setInstruments(rows.map((row) => toInstrument(row)));
+        // The unit's department is an id on the wire and a code on screen ("PHYS"). Reading
+        // the catalogue's department list is what turns one into the other; without it the
+        // run screen labelled every unit "—", which reads as "unknown department" to a
+        // laboratory that is being asked to sign for the measurement.
+        let codes: Record<string, string> = {};
+        try {
+          const departments = await api.departments();
+          codes = Object.fromEntries(departments.map((d) => [d.id, d.code]));
+        } catch {
+          // a missing label must not stop a calibration from being entered
+        }
+        setInstruments(
+          rows.map((row) => toInstrument(row, row.department_id ? codes[row.department_id] : undefined)),
+        );
         setRefEq(refs.data.map((row) => toReferenceEquipment(row)));
         if (rows.length) setSelectedInstrument((prev) => prev || rows[0].id);
       } catch (error) {
