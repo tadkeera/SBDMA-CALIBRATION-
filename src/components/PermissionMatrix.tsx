@@ -438,6 +438,13 @@ function PeopleView() {
     );
   }, [rows, query]);
 
+  // filtering must not leave the panel showing an account the list no longer offers
+  useEffect(() => {
+    if (filtered.length > 0 && !filtered.some((row) => row.id === selected)) {
+      setSelected(filtered[0].id);
+    }
+  }, [filtered, selected]);
+
   const person = useMemo(
     () => (rows ?? []).find((row) => row.id === selected),
     [rows, selected],
