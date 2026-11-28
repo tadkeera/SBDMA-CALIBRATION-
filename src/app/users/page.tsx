@@ -21,9 +21,10 @@ import { ApiError, api, type ServerManagedUser, type ServerRoleOption } from '@/
 /**
  * Account administration.
  *
- * The server is the authority on what may be granted: it refuses roles above
- * your rank and refuses approval roles to anyone who administers accounts, so
- * this page only *reflects* those rules. The UI still marks the forbidden
+ * The server is the authority on what may be granted: since 2.4.3 an office holding
+ * ``authority.grant`` may appoint any role, including one above its own rank, and every
+ * other office may only hand out what it holds itself. This page only *reflects* that
+ * answer — it never decides it. The UI still marks the forbidden
  * options clearly instead of hiding them — an operator who cannot see why an
  * action is unavailable will keep retrying it, and "why" is an audit question.
  */
@@ -417,7 +418,7 @@ function CreateUserDialog({
             roles={roles}
             selected={selected}
             onToggle={(code) => toggle(code)}
-            disabledHint={t('غير قابل للإسناد من حسابك', 'Not assignable from your account')}
+            disabledHint={t('غير قابل للإسناد من حسابك — الرتبة أو التوقيع يفوق ما تملكه', 'Not assignable from your account — its rank or signature is beyond what you hold')}
             lang={lang}
           />
         </Field>
@@ -514,8 +515,8 @@ function ManageUserDialog({
         <Field
           label={t('الأدوار', 'Roles')}
           hint={t(
-            'لا تعدّل أدوارك أنت، ولا تمنح دوراً أعلى من رتبتك. منح دور الاعتماد يحتاج authority.grant، وفصل المهام يبقى على مستوى التشغيل.',
-            'You cannot edit your own roles or grant one above your rank. Conferring the approval role needs authority.grant, and segregation of duties still holds at run level.',
+            'لا تعدّل أدوارك أنت. من يحمل authority.grant (المدير الأعلى ومسؤول النظام) يمنح أي دور؛ وغيره لا يمنح إلا ما يملكه. وفصل المهام يبقى على مستوى التشغيل.',
+            'You cannot edit your own roles. An office holding authority.grant (the super administrator and the system administrator) may grant any role; everyone else only what they hold. Segregation of duties still holds at run level.',
           )}
         >
           <RoleChecklist
@@ -524,7 +525,7 @@ function ManageUserDialog({
             onToggle={(code) =>
               setSelected((prev) => (prev.includes(code) ? prev.filter((c) => c !== code) : [...prev, code]))
             }
-            disabledHint={t('غير قابل للإسناد من حسابك', 'Not assignable from your account')}
+            disabledHint={t('غير قابل للإسناد من حسابك — الرتبة أو التوقيع يفوق ما تملكه', 'Not assignable from your account — its rank or signature is beyond what you hold')}
             lang={lang}
           />
         </Field>
@@ -629,8 +630,9 @@ function ManageUserDialog({
  * form has to make "more than one role" the obvious, visible choice — chips read as a
  * single-choice filter to most operators. Each checkbox carries the role's permissions in
  * its tooltip so the person granting it can see what is being granted, and a role the
- * server will refuse (above your rank, or an approval role while you administer accounts)
- * is disabled rather than hidden: hiding it invites the belief that the role does not exist.
+ * server will refuse (an office without ``authority.grant`` handing out a rank above its own,
+ * or a signature it does not hold) is disabled rather than hidden: hiding it invites the
+ * belief that the role does not exist.
  */
 function RoleChecklist({
   roles,

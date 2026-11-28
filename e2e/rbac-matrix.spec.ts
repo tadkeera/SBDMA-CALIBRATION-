@@ -85,3 +85,16 @@ test("shows the per-account grants as well as the per-role ones", async ({ page 
   await expect(page.getByText("calibration.run").first()).toBeVisible();
   expect(errors).toEqual([]);
 });
+
+test("the administrator may pick every role, including the top office", async ({ page }) => {
+  await page.goto("/users", { waitUntil: "domcontentloaded" });
+  await page.getByRole("button", { name: /حساب جديد|New account/ }).first().click();
+
+  const dialog = page.getByRole("dialog");
+  await expect(dialog).toBeVisible({ timeout: 20_000 });
+  // 2.4.3 — the appointing office (authority.grant) offers every role; the list must not
+  // disable one the server would accept.
+  for (const role of ["QA_APPROVER", "SYSTEM_ADMIN", "SUPER_ADMIN", "ANALYST", "SUPERVISOR"]) {
+    await expect(dialog.getByRole("checkbox", { name: role })).toBeEnabled();
+  }
+});

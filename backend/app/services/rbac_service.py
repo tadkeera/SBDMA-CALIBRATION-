@@ -8,9 +8,11 @@ editable* from the Control Center instead of asking an administrator to read
   enforces on every request; the matrix screen edits per-role *overrides* stored in
   ``role_permissions``, but the set of permissions that may be granted is
   ``PERMISSIONS`` — a screen can never invent a permission the enforcer does not know.
-* **No self-promotion.** An actor may not edit a role that holds a permission it does not
-  hold itself (``assert_can_grant``, the same rule user creation follows), and may not
-  edit a role that outranks it. That is what keeps ``authority.grant`` meaningful.
+* **One authority to edit.** Since 2.4.3 an actor holding ``authority.grant`` — the super
+  administrator and the administrator of accounts — describes any role, including one that
+  outranks it (the same authority that lets it appoint that role). Everyone else may only
+  edit an office whose every permission they hold themselves (``assert_can_grant``), and one
+  that does not outrank them.
 * **Every change is a GxP event.** The before/after permission lists go into the audit
   chain with a mandatory reason, because a permission is a control, not a preference.
 
@@ -152,6 +154,20 @@ class RbacService:
     # ───────────────────────────────── writes ─────────────────────────────── #
 
     def _assert_may_edit(self, principal: Principal, role_code: str) -> None:
+        """One authority governs the matrix too: ``authority.grant``.
+
+        Release 2.4.3 removed the rank veto here for the same reason it removed it from
+        appointments: the office trusted with the account register is trusted to describe the
+        roles it hands out. Without this, an administrator could appoint a super
+        administrator but not read or correct the permission list of the office it just
+        appointed — a screen that disagrees with the write path is a screen that teaches the
+        wrong rule.
+
+        What has *not* changed: every edit needs ``settings.manage``, is checked against the
+        deployed policy (a permission the protocol grants cannot be withdrawn from a screen),
+        and is written to the audit chain as ``ROLE_PERMISSIONS_CHANGED`` with the reason and
+        the before/after lists.
+        """
         principal.require("settings.manage")
         if role_code not in ROLE_PERMISSIONS:
             raise ValidationFailedError(
@@ -159,12 +175,14 @@ class RbacService:
                 message_en="Unknown role",
                 field="role",
             )
+        if principal.has("authority.grant"):
+            return
+        # Without authority.grant an actor may still describe an office it fully holds —
+        # it may neither add a permission it lacks nor decide about one.
         principal.assert_role_assignable(role_code)
-        # Editing a role means granting and withholding what it carries: an actor that does
-        # not hold a permission can neither add it nor be trusted to decide about it.
         for permission in ROLE_PERMISSIONS.get(role_code, ()):
             if permission in _signature_permissions() and principal.has("authority.grant"):
-                continue  # conferring a signature is the delegated authority (see 2.4.0)
+                continue  # unreachable by construction, kept for the reader
             principal.assert_can_grant(permission)
 
     async def set_role_permissions(
@@ -186,8 +204,12 @@ class RbacService:
                 field="permissions",
                 details={"unknown": unknown},
             )
+        appointing = principal.has("authority.grant")
         for permission in wanted:
-            if permission in _signature_permissions() and principal.has("authority.grant"):
+            if appointing and permission in _signature_permissions():
+                # conferring a signature is the delegated authority, not a signature used
+                continue
+            if appointing:
                 continue
             principal.assert_can_grant(permission)
 

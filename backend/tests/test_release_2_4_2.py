@@ -85,15 +85,35 @@ async def test_the_system_administrator_may_also_appoint_an_approver(client, pre
     assert response.status_code == 201, response.text
 
 
-async def test_nobody_appoints_above_their_own_rank(client, prepared_db):
-    """A system administrator still cannot mint a super administrator."""
+async def test_the_administrator_appoints_every_office_including_the_top(client, prepared_db):
+    """Release 2.4.3 reversed the rank veto: ``authority.grant`` appoints every role.
+
+    The system administrator — the office whose job is the account register — may create an
+    analyst (which it could not do at 2.4.2, because it does not run calibrations itself) and
+    a second super administrator. What it may not do is *use* the approval office it hands
+    out: it holds no ``calibration.approve``, and the run-level rule still stops an
+    administrator approving its own work.
+    """
     session = await _login(client, "sys.admin")
-    response = await client.post(
-        "/api/v1/users?reason=محاولة تعيين مدير أعلى ثانٍ",
+
+    analyst = await client.post(
+        "/api/v1/users?reason=تعيين محلل من مكتب الحسابات",
+        json=_account("bench.analyst", ["ANALYST"]),
+        headers=session["hash"],
+    )
+    assert analyst.status_code == 201, analyst.text
+
+    root = await client.post(
+        "/api/v1/users?reason=تعيين مدير أعلى ثانٍ بقرار المالك",
         json=_account("super.second", ["SUPER_ADMIN"]),
         headers=session["hash"],
     )
-    assert response.status_code == 403, response.text
+    assert root.status_code == 201, root.text
+    assert root.json()["data"]["roles"] == ["SUPER_ADMIN"]
+
+    # the appointing office still does not practise the signature it confers
+    me = (await client.get("/api/v1/auth/me", headers=session["hash"])).json()["data"]
+    assert "calibration.approve" not in me["permissions"]
 
 
 async def test_the_bench_may_not_appoint_a_signature(client, prepared_db):

@@ -126,8 +126,12 @@ async def list_roles(session: SessionDep, principal: PrincipalDep):
 
     principal.require("users.manage")
     rows = (await session.execute(select(Role).order_by(Role.rank))).scalars().all()
-    my_rank = ROLE_RANK.get(principal.primary_role, 0)
     from app.services.user_service import role_confers_signoff
+
+    # Since 2.4.3 the appointing office (authority.grant) may hand out every role, including
+    # one above its own rank — so the list offers exactly that. ROLE_RANK still orders the
+    # list and still binds everyone else.
+    appointing = principal.has("authority.grant")
 
     return ok(
         [
@@ -141,8 +145,11 @@ async def list_roles(session: SessionDep, principal: PrincipalDep):
                 # carries a signature, when the actor may confer one. Since 2.4.0 the
                 # administrators hold ``authority.grant``, so "administrators cannot create
                 # approvers" was a bug in this flag, not a rule.
-                "assignable": r.rank <= my_rank
-                and (not role_confers_signoff(r.code) or principal.has("authority.grant")),
+                "assignable": appointing
+                or (
+                    r.rank <= ROLE_RANK.get(principal.primary_role, 0)
+                    and not role_confers_signoff(r.code)
+                ),
             }
             for r in rows
         ]

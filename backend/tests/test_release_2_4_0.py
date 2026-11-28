@@ -275,8 +275,20 @@ async def test_saving_a_calibration_notifies_supervisor_and_qa(
     qa_notices = [n for n in await _notices(client, qa["hash"]) if n["payload"]["run_id"] == run_id]
     assert supervisor_notices, "the supervisor must be told a calibration is waiting"
     assert qa_notices, "QA must be told a calibration is on its way"
+
+    # Since 2.4.2 the notice is routed by the permission that acts on the stage, not by the
+    # office that happens to hold it: QA carries ``calibration.review`` as well, so the QA
+    # officer legitimately receives *both* stages — the technical review is a step QA may
+    # sign when the bench supervisor is away, and the approval is its own stage. What the
+    # test must prove is that each stage reached the right person in its own words, not that
+    # QA is told about one stage only.
+    stages = {n["payload"]["stage"] for n in qa_notices}
+    assert {"SUPERVISOR_REVIEW", "QA_APPROVAL"} <= stages
+    review_notice = next(n for n in qa_notices if n["payload"]["stage"] == "SUPERVISOR_REVIEW")
+    approval_notice = next(n for n in qa_notices if n["payload"]["stage"] == "QA_APPROVAL")
+    assert "المراجعة" in review_notice["title_ar"]
+    assert "الاعتماد" in approval_notice["title_ar"]
     assert supervisor_notices[0]["payload"]["stage"] == "SUPERVISOR_REVIEW"
-    assert qa_notices[0]["payload"]["stage"] == "QA_APPROVAL"
 
     # A second save of the same test creates a *new* run (the executed one cannot be
     # re-executed), and each notice is deduplicated per (event, run, stage, recipient):

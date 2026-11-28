@@ -181,10 +181,50 @@ async def test_the_administrator_of_accounts_may_promote_an_existing_user(client
     assert row["roles"] == ["QA_APPROVER"]
 
 
-async def test_admin_cannot_assign_a_role_above_its_own_rank(client, prepared_db):
+async def test_the_appointing_office_may_hand_out_every_role(client, prepared_db):
+    """Release 2.4.3 — "the administrator creates an account with *any* role".
+
+    Until 2.4.2 a rank veto stopped the system administrator from minting a super
+    administrator, on the reasoning that nobody hands out an office above their own. The
+    laboratory decided otherwise: the office trusted with ``users.manage`` and
+    ``authority.grant`` is trusted with the register, and a rank veto that outlives that
+    decision only produces a screen that offers a role the server then refuses.
+
+    The rank itself has not gone anywhere — it still orders the roles, still decides who may
+    edit the matrix, and ``ROLE_RANK`` is still what the screens read. What it no longer does
+    is veto an appointment made by the appointing office.
+    """
     admin = await _sysadmin(client)
-    response = await _create(client, admin, roles=["SUPER_ADMIN"])
-    assert response.status_code == 403
+    response = await _create(
+        client, admin, username="second.root", email="second.root@sbdma.gov.ye", roles=["SUPER_ADMIN"]
+    )
+    assert response.status_code == 201, response.text
+    assert response.json()["data"]["roles"] == ["SUPER_ADMIN"]
+
+    # the same authority applies to an *edit*: an existing account can be raised to the top
+    made = await _create(
+        client, admin, username="promoted.officer", email="promoted.officer@sbdma.gov.ye", roles=["VIEWER"]
+    )
+    assert made.status_code == 201, made.text
+    promoted = await client.patch(
+        f"/api/v1/users/{made.json()['data']['id']}?reason=" + "ترقية إلى مدير أعلى بقرار المالك",
+        headers=admin["hash"],
+        json={"roles": ["SUPER_ADMIN"], "reason": "ترقية إلى مدير أعلى بقرار المالك"},
+    )
+    assert promoted.status_code == 200, promoted.text
+    assert promoted.json()["data"]["roles"] == ["SUPER_ADMIN"]
+
+
+async def test_the_bench_still_may_not_appoint_anyone(client, prepared_db):
+    """Everyone without ``authority.grant`` keeps the rule it had.
+
+    A supervisor holds ``users.manage``? No — but the interesting case is an office that
+    holds the account register *without* the grant, and that is what this pins: the grant,
+    not the register, is what authorises an appointment.
+    """
+    bench = await _login(client, "supervisor.phys")
+    response = await _create(client, bench, username="bench.made", email="bench.made@sbdma.gov.ye", roles=["ANALYST"])
+    assert response.status_code == 403, response.text
 
 
 async def test_super_admin_may_appoint_an_approver(client, prepared_db):

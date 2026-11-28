@@ -18,7 +18,7 @@ spec:
       terminationGracePeriodSeconds: 45
       containers:
         - name: api
-          image: ghcr.io/tadkeera/sbdma-calibration-api:2.4.2
+          image: ghcr.io/tadkeera/sbdma-calibration-api:2.4.3
           imagePullPolicy: IfNotPresent
           ports: [{ containerPort: 8000, name: http }]
           envFrom:
