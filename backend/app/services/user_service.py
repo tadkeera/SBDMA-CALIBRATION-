@@ -38,6 +38,7 @@ from app.core.exceptions import (
 )
 from app.core.rbac import ROLE_PERMISSIONS, ROLE_RANK, SIGNOFF_PERMISSIONS, Principal
 from app.core.security import hash_password, password_strength_errors
+from app.core.scope import scope_condition
 from app.models.rbac import LabDepartment, RefreshSession, Role, User
 from app.services.audit_service import AuditService
 
@@ -154,8 +155,9 @@ class UserService:
     ) -> tuple[list[User], int]:
         principal.require("users.manage")
         conditions = [User.deleted_at.is_(None)]
-        if not principal.is_supervisor():
-            conditions.append(User.department_id == principal.department_id)
+        scope = scope_condition(User.department_id, principal)
+        if scope is not None:
+            conditions.append(scope)
         if active is not None:
             conditions.append(User.is_active.is_(active))
         if query:

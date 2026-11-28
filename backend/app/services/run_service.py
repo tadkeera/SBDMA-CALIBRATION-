@@ -34,6 +34,7 @@ from app.core.exceptions import (
 from app.core.logging import get_logger
 from app.core.rbac import Principal, assert_segregation_of_duties
 from app.core.security import certificate_fingerprint, verify_password
+from app.core.scope import scope_condition
 from app.domain.protocol.blueprint import tests_for_component
 from app.domain.scoring.engine import (
     FAIL,
@@ -754,8 +755,9 @@ class RunService:
         count_stmt = select(func.count()).select_from(CalibrationRun)
 
         conditions = []
-        if not principal.is_supervisor():
-            conditions.append(CalibrationRun.department_id == principal.department_id)
+        scope = scope_condition(CalibrationRun.department_id, principal)
+        if scope is not None:
+            conditions.append(scope)
         if status:
             conditions.append(CalibrationRun.overall_status == status)
         if instrument_id:
@@ -780,8 +782,9 @@ class RunService:
             CalibrationRun.is_locked.is_(False),
             CalibrationRun.overall_status.in_(["PASS", "UNDER_REVIEW"]),
         )
-        if not principal.is_supervisor():
-            stmt = stmt.where(CalibrationRun.department_id == principal.department_id)
+        scope = scope_condition(CalibrationRun.department_id, principal)
+        if scope is not None:
+            stmt = stmt.where(scope)
         return list((await self.session.execute(stmt)).scalars().all())
 
 

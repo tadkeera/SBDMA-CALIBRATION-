@@ -209,10 +209,18 @@ class Principal:
 
     # --- department isolation (IDOR protection) ----------------------------
     def assert_department(self, target_department_id: UUID | None) -> None:
-        """Not-found semantics: an out-of-scope id must never reveal existence."""
+        """Not-found semantics: an out-of-scope id must never reveal existence.
+
+        An account with **no** department (the register collects five fields and none of
+        them is a department) is not confined to one: it may work on any unit of the
+        catalogue, which is what lets an ANALYSIS account created today open a unit and run
+        a calibration on it. Confinement applies to accounts that *have* a department —
+        that is the IDOR guard, and it is unchanged. See ``app.core.scope`` for the read
+        path that has to agree with this one.
+        """
         if target_department_id is None:
             return
-        if self.is_supervisor():
+        if self.is_supervisor() or self.department_id is None:
             return
         if self.department_id != target_department_id:
             from app.core.exceptions import NotFoundError

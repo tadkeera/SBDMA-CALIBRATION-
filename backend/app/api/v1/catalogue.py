@@ -41,6 +41,7 @@ from app.models.rbac import LabDepartment, User
 from app.models.runs import MaintenanceTicket
 from app.models.runs import CalibrationAttachment
 from app.core import blobstore
+from app.core.scope import scope_condition
 from app.services.attachment_service import (
     AttachmentError,
     discard_unregistered,
@@ -97,8 +98,9 @@ async def list_instruments(
     count_stmt = select(func.count()).select_from(Instrument).where(Instrument.deleted_at.is_(None))
 
     conditions = []
-    if not principal.is_supervisor():
-        conditions.append(Instrument.department_id == principal.department_id)
+    scope = scope_condition(Instrument.department_id, principal)
+    if scope is not None:
+        conditions.append(scope)
     elif department_id:
         conditions.append(Instrument.department_id == department_id)
     if category:
@@ -316,8 +318,9 @@ async def delete_instrument(
 async def list_reference_equipment(session: SessionDep, principal: PrincipalDep):
     principal.require("instruments.view")
     stmt = select(ReferenceEquipment)
-    if not principal.is_supervisor():
-        stmt = stmt.where(ReferenceEquipment.department_id == principal.department_id)
+    scope = scope_condition(ReferenceEquipment.department_id, principal)
+    if scope is not None:
+        stmt = stmt.where(scope)
     rows = (await session.execute(stmt.order_by(ReferenceEquipment.equipment_code))).scalars().all()
     today = date.today()
     return ok(
@@ -336,8 +339,9 @@ async def list_reference_equipment(session: SessionDep, principal: PrincipalDep)
 async def list_reference_standards(session: SessionDep, principal: PrincipalDep):
     principal.require("instruments.view")
     stmt = select(ReferenceStandard)
-    if not principal.is_supervisor():
-        stmt = stmt.where(ReferenceStandard.department_id == principal.department_id)
+    scope = scope_condition(ReferenceStandard.department_id, principal)
+    if scope is not None:
+        stmt = stmt.where(scope)
     rows = (await session.execute(stmt.order_by(ReferenceStandard.name))).scalars().all()
     today = date.today()
     return ok(

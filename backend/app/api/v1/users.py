@@ -10,6 +10,7 @@ from __future__ import annotations
 import uuid
 
 from fastapi import APIRouter, Query, Request
+from sqlalchemy import select
 
 from app.api.deps import PrincipalDep, SessionDep, client_ip
 from app.core.exceptions import ValidationFailedError
@@ -124,8 +125,7 @@ async def list_roles(session: SessionDep, principal: PrincipalDep):
     Returning only assignable roles keeps the client from offering an option the
     server will refuse — the authoritative check still runs on write.
     """
-    from sqlalchemy import select
-
+    
     from app.core.rbac import ROLE_PERMISSIONS, ROLE_RANK
     from app.models.rbac import Role
 
@@ -202,6 +202,18 @@ async def create_user(
     written_reason = (reason or "").strip() or (
         f"إنشاء حساب {payload.username} بدور {office} من سجل المستخدمين"
     )
+    # No department is derived here, and that is the correction release 2.5.1 makes. The
+    # register collects five fields and none of them says which bench the person sits at, so
+    # the account is created without a department — *unconfined*, which is what lets the
+    # analyst see the units of the laboratory and start a calibration on one. Guessing a
+    # department would be worse than not knowing: shelving the analyst under the Physics
+    # instruments because that is where the first unit lives would hide every Chemistry unit
+    # from them, and the bench would report the same empty screen again.
+    #
+    # Confinement is still available and still enforced, but it is set deliberately: the
+    # register's Manage dialog writes ``department_id`` (``users.manage``), and from that
+    # moment ``app.core.scope`` confines the account to that department. What the account
+    # *writes* is filed under the unit's department, never under the person's.
     user = await service.create_user(
         principal,
         username=payload.username,

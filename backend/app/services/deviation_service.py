@@ -32,6 +32,7 @@ from app.core.exceptions import (
     ValidationFailedError,
 )
 from app.core.rbac import Principal
+from app.core.scope import scope_condition
 from app.models.deviations import (
     CAPA_ACTIONS,
     DEVIATION_CLASSES,
@@ -81,8 +82,9 @@ class DeviationService:
     ) -> tuple[list[Deviation], int]:
         principal.require("instruments.view")
         conditions = [Deviation.deleted_at.is_(None)]
-        if not principal.is_supervisor():
-            conditions.append(Deviation.department_id == principal.department_id)
+        scope = scope_condition(Deviation.department_id, principal)
+        if scope is not None:
+            conditions.append(scope)
         if status:
             conditions.append(Deviation.status == status)
         if run_id:
