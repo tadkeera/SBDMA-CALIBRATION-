@@ -78,11 +78,48 @@ async def _reference_id(client, admin) -> str:
 # ─────────────────────────── access control ──────────────────────────────── #
 
 
-async def test_viewer_cannot_create_a_run(client, admin_session, instrument_id):
-    viewer = await _login(client, "viewer")
-    response = await _create(client, viewer, instrument_id)
-    assert response.status_code == 403
-    assert response.json()["errors"][0]["code"] == "PERMISSION_DENIED"
+async def test_an_archived_account_can_sign_in_nowhere(client, admin_session, instrument_id):
+    """A retired account keeps its name and reaches nothing.
+
+    The 2.5.0 reset archived the accounts the audit chain still names instead of deleting
+    them. Such an account may still authenticate — deleting the password would break the
+    chain's readability — and must be refused at the door rather than handed a session that
+    fails on every screen. The test archives a throwaway account, never a seeded one: the
+    suite shares one schema.
+    """
+    from app.core.database import SessionFactory
+    from app.models.rbac import User
+
+    from sqlalchemy import select
+
+    made = await client.post(
+        "/api/v1/users?reason=archive%20probe",
+        headers=admin_session["hash"],
+        json={
+            "username": "retired.probe",
+            "email": "retired.probe@sbdma.gov.ye",
+            "full_name_ar": "حساب مؤرشف",
+            "full_name_en": "Archived account",
+            "password": "R3tired-Probe-Pass!x",
+            "roles": ["ANALYSIS"],
+        },
+    )
+    assert made.status_code == 201, made.text
+
+    async with SessionFactory() as session:
+        user = (
+            await session.execute(select(User).where(User.username == "retired.probe"))
+        ).scalar_one()
+        user.roles = []  # what the reset leaves behind: a name, and no office
+        user.is_active = True
+        await session.commit()
+
+    login = await client.post(
+        "/api/v1/auth/login",
+        json={"username": "retired.probe", "password": "R3tired-Probe-Pass!x"},
+    )
+    assert login.status_code == 401
+    assert login.json()["errors"][0]["code"] == "AUTHENTICATION_FAILED"
 
 
 async def test_create_requires_idempotency_key(client, analyst, instrument_id):
@@ -150,7 +187,7 @@ async def test_expired_reference_equipment_blocks_execution(client, analyst, ins
 
 
 async def test_full_happy_path_lock_and_immutability(
-    client, analyst, reviewer, qa, instrument_id, admin_session
+    client, analyst, qa, instrument_id, admin_session
 ):
     ref_id = await _reference_id(client, admin_session)
     created = await _create(
@@ -172,22 +209,17 @@ async def test_full_happy_path_lock_and_immutability(
     assert outcome["overall"] == "PASS", outcome
     assert len(outcome["results"]) == 20
 
-    # review requires an electronic signature
+    # a signature requires the signer's own password, not merely the capability
     unsigned = await client.post(
-        f"/api/v1/runs/{run_id}/review",
-        headers=reviewer["hash"],
-        json={"password": "wrong-Signature-1", "reason": "مراجعة فنية للتشغيل"},
+        f"/api/v1/runs/{run_id}/approve",
+        headers=qa["hash"],
+        json={"password": "wrong-Signature-1", "reason": "توقيع بكلمة مرور خاطئة"},
     )
     assert unsigned.status_code == 403
 
-    reviewed = await client.post(
-        f"/api/v1/runs/{run_id}/review",
-        headers=reviewer["hash"],
-        json={"password": PASSWORDS["reviewer.phys"], "reason": "مراجعة فنية للتشغيل"},
-    )
-    assert reviewed.status_code == 200, reviewed.text
-    assert reviewed.json()["data"]["reviewer_id"] == reviewer["user"]["id"]
-
+    # 2.5.0 — one signature stage: the calibration manager approves what the bench saved. The
+    # technical-review route still exists for a laboratory that wants an intermediate signer,
+    # but it is no longer a precondition, so the happy path is analyst → approval.
     approved = await client.post(
         f"/api/v1/runs/{run_id}/approve",
         headers=qa["hash"],
@@ -219,7 +251,14 @@ async def test_full_happy_path_lock_and_immutability(
     assert again.json()["errors"][0]["code"] == "RESULT_LOCKED"
 
 
-async def test_segregation_of_duties_is_enforced(client, analyst, reviewer, qa, instrument_id):
+async def test_segregation_of_duties_is_enforced(client, analyst, qa, instrument_id):
+    """One signature stage, and the person who measured cannot supply it.
+
+    In the three-office model the calibration manager's approval *is* the second signature, so
+    there is no separate "review" step to reach first — but the Part 11 rule is unchanged and
+    is what the office design exists to protect: analyst and approver are different people,
+    and the capability gate refuses the analyst before the rule is even consulted.
+    """
     created = await _create(client, analyst, instrument_id)
     run_id = created.json()["data"]["id"]
     executed = await client.post(
@@ -229,51 +268,37 @@ async def test_segregation_of_duties_is_enforced(client, analyst, reviewer, qa, 
     )
     assert executed.json()["data"]["overall"] == "PASS"
 
-    # 1) capability gate: an analyst has no review capability at all
+    # 1) capability gate: an analyst has no approval capability at all
     self_review = await client.post(
-        f"/api/v1/runs/{run_id}/review",
+        f"/api/v1/runs/{run_id}/approve",
         headers=analyst["hash"],
-        json={"password": PASSWORDS["analyst.phys"], "reason": "محاولة مراجعة ذاتية"},
+        json={"password": PASSWORDS["analyst.phys"], "reason": "محاولة المحلل اعتماد تشغيله"},
     )
     assert self_review.status_code == 403
     assert self_review.json()["errors"][0]["code"] == "PERMISSION_DENIED"
 
-    # 2) the assigned reviewer signs the technical review
-    signed = await client.post(
-        f"/api/v1/runs/{run_id}/review",
-        headers=reviewer["hash"],
-        json={"password": PASSWORDS["reviewer.phys"], "reason": "مراجعة فنية"},
-    )
-    assert signed.status_code == 200, signed.text
-
-    # 3) 21 CFR Part 11: reviewer and QA approver must be different people.
-    #    We assert the domain rule directly because no seeded account holds both
-    #    capabilities, which is exactly the point of the role design.
+    # 2) the domain rule, asserted directly: analyst ≠ approver
     from app.core.exceptions import SegregationOfDutiesError
     from app.core.rbac import assert_segregation_of_duties
 
     with pytest.raises(SegregationOfDutiesError):
         assert_segregation_of_duties(
             analyst_id=uuid.UUID(analyst["user"]["id"]),
-            reviewer_id=uuid.UUID(reviewer["user"]["id"]),
-            qa_approver_id=uuid.UUID(reviewer["user"]["id"]),
-        )
-    with pytest.raises(SegregationOfDutiesError):
-        assert_segregation_of_duties(
-            analyst_id=uuid.UUID(analyst["user"]["id"]),
-            reviewer_id=uuid.UUID(reviewer["user"]["id"]),
+            reviewer_id=None,
             qa_approver_id=uuid.UUID(analyst["user"]["id"]),
         )
 
+    # 3) the manager approves — one signature, and it locks the run
     approve = await client.post(
         f"/api/v1/runs/{run_id}/approve",
         headers=qa["hash"],
-        json={"password": PASSWORDS["qa.officer"], "reason": "اعتماد ضمان الجودة"},
+        json={"password": PASSWORDS["qa.officer"], "reason": "اعتماد مدير المعايرة"},
     )
     assert approve.status_code == 200, approve.text
+    assert approve.json()["data"]["is_locked"] is True
 
 
-async def test_approve_before_review_is_rejected(client, analyst, qa, instrument_id):
+async def test_the_analyst_cannot_approve_their_own_run(client, analyst, instrument_id):
     created = await _create(client, analyst, instrument_id)
     run_id = created.json()["data"]["id"]
     await client.post(
@@ -281,21 +306,23 @@ async def test_approve_before_review_is_rejected(client, analyst, qa, instrument
         headers=analyst["hash"],
         json={"raw_inputs": COMPLIANT_INPUTS},
     )
+    # the analyst also *is* the administrator in a one-person laboratory; the office changes
+    # nothing about the record: the person who measured cannot approve it
     response = await client.post(
         f"/api/v1/runs/{run_id}/approve",
-        headers=qa["hash"],
-        json={"password": PASSWORDS["qa.officer"], "reason": "محاولة اعتماد قبل المراجعة"},
+        headers=analyst["hash"],
+        json={"password": PASSWORDS["analyst.phys"], "reason": "محاولة المحلل اعتماد تشغيله"},
     )
-    assert response.status_code == 409
+    assert response.status_code == 403
 
 
-async def test_review_of_incomplete_run_is_rejected(client, analyst, reviewer, instrument_id):
+async def test_review_of_incomplete_run_is_rejected(client, analyst, qa, instrument_id):
     created = await _create(client, analyst, instrument_id)
     run_id = created.json()["data"]["id"]
     response = await client.post(
         f"/api/v1/runs/{run_id}/review",
-        headers=reviewer["hash"],
-        json={"password": PASSWORDS["reviewer.phys"], "reason": "مراجعة تشغيل غير مكتمل"},
+        headers=qa["hash"],
+        json={"password": PASSWORDS["qa.officer"], "reason": "مراجعة تشغيل غير مكتمل"},
     )
     assert response.status_code == 409
 
@@ -339,7 +366,7 @@ async def test_out_of_spec_reading_fails_the_run(client, analyst, instrument_id)
     assert t11["status"] == "FAIL"
 
 
-async def test_defective_sop_limits_force_under_review(client, analyst, reviewer, qa, instrument_id):
+async def test_defective_sop_limits_force_under_review(client, analyst, qa, instrument_id):
     """Same compliant readings under the defective SOP limits must not be approved."""
     created = await _create(
         client, analyst, instrument_id, limit_source_policy="SOP_LIMIT"
@@ -355,8 +382,8 @@ async def test_defective_sop_limits_force_under_review(client, analyst, reviewer
 
     await client.post(
         f"/api/v1/runs/{run_id}/review",
-        headers=reviewer["hash"],
-        json={"password": PASSWORDS["reviewer.phys"], "reason": "مراجعة فنية"},
+        headers=qa["hash"],
+        json={"password": PASSWORDS["qa.officer"], "reason": "مراجعة فنية"},
     )
     blocked = await client.post(
         f"/api/v1/runs/{run_id}/approve",
@@ -430,7 +457,7 @@ async def test_audit_rows_are_immutable_in_the_database(prepared_db):
         assert "append-only" in str(excinfo.value), statement
 
 
-async def test_locked_results_cannot_be_modified(client, analyst, reviewer, qa, instrument_id, prepared_db):
+async def test_locked_results_cannot_be_modified(client, analyst, qa, instrument_id, prepared_db):
     """Approve a fresh run, then try to rewrite a locked result by direct SQL."""
     from sqlalchemy import text
     from sqlalchemy.exc import DBAPIError
@@ -444,11 +471,8 @@ async def test_locked_results_cannot_be_modified(client, analyst, reviewer, qa, 
         headers=analyst["hash"],
         json={"raw_inputs": COMPLIANT_INPUTS},
     )
-    await client.post(
-        f"/api/v1/runs/{run_id}/review",
-        headers=reviewer["hash"],
-        json={"password": PASSWORDS["reviewer.phys"], "reason": "مراجعة فنية"},
-    )
+    # no intermediate review: in the three-office model the manager's approval is the second
+    # signature, and one person cannot supply both stages of the same run
     approved = await client.post(
         f"/api/v1/runs/{run_id}/approve",
         headers=qa["hash"],
@@ -535,7 +559,9 @@ async def test_protocol_endpoint_returns_20_tests_and_95_limits(client, admin_se
 
 
 async def test_maintenance_ticket_drives_the_retest_matrix(client, admin_session, instrument_id):
-    technician = await _login(client, "technician")
+    # maintenance is an administrator's task in the three-office model: the bench offices do
+    # not hold ``maintenance.manage``, and that is the point of the split
+    technician = admin_session
     created = await client.post(
         "/api/v1/maintenance/tickets",
         headers=technician["hash"],

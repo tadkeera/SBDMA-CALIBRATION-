@@ -1,5 +1,6 @@
 'use client';
 
+import Link from 'next/link';
 import { useEffect, useMemo, useState } from 'react';
 import {
   BookOpen,
@@ -15,6 +16,7 @@ import {
 } from 'lucide-react';
 import { useApp } from '@/components/AppProvider';
 import { Card, EmptyState, Field, Metric, Modal, Skeleton, StatusChip, Toolbar } from '@/components/ui';
+import { PermissionMatrix } from '@/components/PermissionMatrix';
 import { ReferenceManual } from '@/components/ReferenceManual';
 import { TestStatusPanel } from '@/components/TestStatusPanel';
 import { appendAudit, db, exportDatabase } from '@/core/db/database';
@@ -39,7 +41,11 @@ export default function ControlPage() {
   const [tab, setTab] = useState<Tab>('instruments');
   const [instruments, setInstruments] = useState<Instrument[]>([]);
   const [refs, setRefs] = useState<ReferenceEquipment[]>([]);
-  const [users, setUsers] = useState<UserAccount[]>([]);
+  // The register is read from the server by the matrix panel below. The browser's own
+  // ``users`` table was a second, unversioned copy of an identity register and is gone
+  // (see ``src/core/db/database.ts``, version 2): reading it here is what crashed this
+  // screen. A page that cannot be rendered is worse than a page with one panel fewer.
+  const [users] = useState<UserAccount[]>([]);
   const [loading, setLoading] = useState(true);
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -62,7 +68,6 @@ export default function ControlPage() {
     const d = db();
     setInstruments(await d.instruments.toArray());
     setRefs(await d.referenceEquipment.toArray());
-    setUsers(await d.users.toArray());
     setLoading(false);
   };
 
@@ -101,7 +106,7 @@ export default function ControlPage() {
       await db().instruments.put(inst);
       await appendAudit({
         actor: user?.username ?? 'unknown',
-        role: user?.role ?? 'VIEWER',
+        role: user?.role ?? 'ANALYSIS',
         action: 'INSTRUMENT_CREATED',
         entity: 'instrument',
         entityId: inst.id,
@@ -123,7 +128,7 @@ export default function ControlPage() {
       await resetDatabase();
       await appendAudit({
         actor: user?.username ?? 'unknown',
-        role: user?.role ?? 'VIEWER',
+        role: user?.role ?? 'ANALYSIS',
         action: 'DATABASE_RESEEDED',
         entity: 'system',
         entityId: 'sbdma_calibration',
@@ -297,69 +302,36 @@ export default function ControlPage() {
       )}
 
       {tab === 'users' && (
-        <div className="grid gap-3 lg:grid-cols-[1fr_320px]">
-          <Card title={t('المستخدمون والأدوار', 'Users & roles')} subtitle={t('النطاق مقيد بالقسم ولا يمكن منح صلاحيات أعلى من صلاحياتك', 'Scoped by department; no user may grant permissions above their own')} dense>
-            <div className="overflow-x-auto">
-              <table className="table">
-                <thead>
-                  <tr>
-                    <th>{t('المستخدم', 'User')}</th>
-                    <th>{t('الدور', 'Role')}</th>
-                    <th>{t('القسم', 'Dept')}</th>
-                    <th>{t('الصلاحيات', 'Permissions')}</th>
-                    <th />
-                  </tr>
-                </thead>
-                <tbody>
-                  {users.map((u) => (
-                    <tr key={u.id}>
-                      <td className="text-[11.5px] font-semibold">
-                        {lang === 'ar' ? u.fullNameAr : u.fullNameEn}
-                        <br />
-                        <span className="font-mono text-[10px]" style={{ color: 'var(--text-muted)' }}>
-                          {u.username}
-                        </span>
-                      </td>
-                      <td className="text-[11px]">{ROLE_LABELS[u.role][lang]}</td>
-                      <td className="text-[11px]">{u.departmentCode}</td>
-                      <td className="text-[10px]" style={{ color: 'var(--text-muted)' }}>
-                        {ROLE_PERMISSIONS[u.role].length} {t('صلاحية', 'perms')}
-                      </td>
-                      <td>
-                        <span
-                          className="text-[10px]"
-                          style={{ color: user?.id === u.id ? 'var(--brand)' : 'var(--text-muted)' }}
-                          title={t('الهوية تُدار على الخادم فقط — يلزم تسجيل دخول', 'Identity is server-issued only — sign in as that user')}
-                        >
-                          {user?.id === u.id
-                            ? t('الجلسة الحالية', 'Current session')
-                            : t('يلزم دخول', 'Sign in to use')}
-                        </span>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+        <div className="space-y-3">
+          <Card
+            title={t('مصفوفة الصلاحيات', 'Role → permission matrix')}
+            subtitle={t(
+              'كل الصلاحيات التي يفرضها الخادم، وما يحمله كل دور منها، والتعديل يُدوَّن في سجل التدقيق.',
+              'Every permission the server enforces, what each role carries, and edits are written to the audit trail.',
+            )}
+            dense
+          >
+            <PermissionMatrix />
           </Card>
-          <Card title={t('مصفوفة الصلاحيات', 'Permission matrix')} dense>
-            <div className="max-h-[480px] overflow-auto">
-              <table className="table">
-                <thead>
-                  <tr>
-                    <th>{t('الدور', 'Role')}</th>
-                    <th>{t('العدد', 'Count')}</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {ROLES.map((r) => (
-                    <tr key={r}>
-                      <td className="text-[11px]">{ROLE_LABELS[r][lang]}</td>
-                      <td className="font-mono text-[11px]">{ROLE_PERMISSIONS[r].length}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+
+          <Card
+            title={t('إنشاء حساب وتعيين دوره', 'Create an account and give it a role')}
+            subtitle={t(
+              'إنشاء الحسابات وتغيير الأدوار في «إدارة المستخدمين» — بما فيها معتمد ضمان الجودة ومسؤول النظام.',
+              'Accounts and role changes live in Users — including QA approvers and system administrators.',
+            )}
+            dense
+          >
+            <div className="flex flex-wrap items-center gap-2 px-3 py-2">
+              <Link href="/users" className="btn btn-primary">
+                <Users size={14} /> {t('إدارة المستخدمين', 'Users')}
+              </Link>
+              <span className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                {t(
+                  'من يملك users.manage ينشئ الحسابات؛ ومن يملك authority.grant يمنح دور الاعتماد.',
+                  'users.manage creates accounts; authority.grant confers the approval role.',
+                )}
+              </span>
             </div>
           </Card>
         </div>

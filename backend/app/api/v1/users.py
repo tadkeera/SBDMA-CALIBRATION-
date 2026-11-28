@@ -12,8 +12,11 @@ import uuid
 from fastapi import APIRouter, Query, Request
 
 from app.api.deps import PrincipalDep, SessionDep, client_ip
-from app.schemas.auth import CreateUserRequest
+from app.core.exceptions import ValidationFailedError
+from app.schemas.users import CreateUserRequest, LegacyCreateUserRequest
 from app.schemas.common import ok
+from pydantic import BaseModel, Field
+
 from app.schemas.users import (
     ResetPasswordRequest,
     RevokeSessionsRequest,
@@ -24,6 +27,10 @@ from app.schemas.users import (
 from app.services.user_service import UserService, serialise_user
 
 router = APIRouter(prefix="/users", tags=["users"])
+
+#: The shortest reason the register will file in the audit trail. Eight characters is enough
+#: for "reset pw" or a ticket id, and short enough not to invite a copy-paste ritual.
+REASON_MIN_LENGTH = 8
 
 
 @router.get("", summary="سجل المستخدمين")
@@ -50,6 +57,66 @@ async def list_users(
     )
 
 
+class RolePermissionsRequest(BaseModel):
+    """The complete permission list for one role, plus why it changed."""
+
+    permissions: list[str]
+    reason: str = Field(min_length=8, max_length=500)
+
+
+@router.get("/permissions", summary="مصفوفة الصلاحيات: الكتالوج والأدوار")
+async def permission_matrix(session: SessionDep, principal: PrincipalDep):
+    """Every permission the server knows, and what each role carries today.
+
+    The screen that shows this matrix is what the laboratory asked for: see all the
+    permissions, see which role holds which, and change the role's list — instead of
+    reading ``app/core/rbac.py``.
+    """
+    from app.services.rbac_service import RbacService
+
+    principal.require("settings.manage")
+    service = RbacService(session)
+    return ok({"permissions": await service.catalogue(), "roles": await service.matrix()})
+
+
+@router.get("/permissions/people", summary="صلاحيات كل حساب كما سيراها في طلبه القادم")
+async def permission_people(session: SessionDep, principal: PrincipalDep):
+    """Who holds what — the per-user half of the matrix.
+
+    The role matrix answers "what does this office carry"; the laboratory also asked to see
+    the grants per *account*, because the question in practice is "who can approve this run"
+    and a role list only answers it after a second lookup. The permission list returned for
+    each account is the union of its roles' effective sets — the same thing the enforcer
+    computes — and a disabled account is shown with its roles but no reachable permission.
+    """
+    from app.services.rbac_service import RbacService
+
+    principal.require("settings.manage")
+    return ok(await RbacService(session).people(principal))
+
+
+@router.put("/roles/{role_code}/permissions", summary="تحديد صلاحيات دور")
+async def set_role_permissions(
+    role_code: str,
+    payload: RolePermissionsRequest,
+    request: Request,
+    session: SessionDep,
+    principal: PrincipalDep,
+):
+    from app.services.rbac_service import RbacService
+
+    service = RbacService(session)
+    result = await service.set_role_permissions(
+        principal,
+        role_code=role_code,
+        permissions=payload.permissions,
+        reason=payload.reason,
+        ip=client_ip(request),
+    )
+    await session.commit()
+    return ok(result)
+
+
 @router.get("/roles", summary="الأدوار المتاحة وأولوياتها")
 async def list_roles(session: SessionDep, principal: PrincipalDep):
     """Roles the caller may hand out, with the permissions each one carries.
@@ -64,8 +131,12 @@ async def list_roles(session: SessionDep, principal: PrincipalDep):
 
     principal.require("users.manage")
     rows = (await session.execute(select(Role).order_by(Role.rank))).scalars().all()
-    my_rank = ROLE_RANK.get(principal.primary_role, 0)
     from app.services.user_service import role_confers_signoff
+
+    # Since 2.4.3 the appointing office (authority.grant) may hand out every role, including
+    # one above its own rank — so the list offers exactly that. ROLE_RANK still orders the
+    # list and still binds everyone else.
+    appointing = principal.has("authority.grant")
 
     return ok(
         [
@@ -75,7 +146,15 @@ async def list_roles(session: SessionDep, principal: PrincipalDep):
                 "name_en": r.name_en,
                 "rank": r.rank,
                 "permissions": sorted(ROLE_PERMISSIONS.get(r.code, ())),
-                "assignable": r.rank <= my_rank and not role_confers_signoff(r.code),
+                # A role is assignable when it does not outrank the actor and, if it
+                # carries a signature, when the actor may confer one. Since 2.4.0 the
+                # administrators hold ``authority.grant``, so "administrators cannot create
+                # approvers" was a bug in this flag, not a rule.
+                "assignable": appointing
+                or (
+                    r.rank <= ROLE_RANK.get(principal.primary_role, 0)
+                    and not role_confers_signoff(r.code)
+                ),
             }
             for r in rows
         ]
@@ -84,29 +163,55 @@ async def list_roles(session: SessionDep, principal: PrincipalDep):
 
 @router.post("", summary="إنشاء حساب مستخدم", status_code=201)
 async def create_user(
-    payload: CreateUserRequest,
+    payload: CreateUserRequest | LegacyCreateUserRequest,
     request: Request,
     session: SessionDep,
     principal: PrincipalDep,
-    reason: str = Query(min_length=8, max_length=500),
+    reason: str | None = Query(default=None, max_length=500),
 ):
-    """Create an account.
+    """Create an account from the five fields the register's modal collects.
 
-    The reason is a required query parameter because creating an identity is a
-    GxP event: "who created this account, when, and why" must be answerable from
-    the audit trail alone.
+    Release 2.5.0 reduced this to ``username``, ``password``, ``role``, ``full_name_en`` and
+    ``full_name_ar``. The audit reason is still required — creating an identity is a GxP
+    event, and "who created this account, when, and why" has to be answerable from the audit
+    trail alone. When the client sends none, the server composes a true statement from the
+    request itself; when the client sends one that is present but not a sentence (a stray
+    "x", a blank, a copy-paste of the label), it is refused rather than filed, because a
+    one-character reason in a Part 11 trail is worse than no reason: it looks like a record.
     """
+    if reason is not None and not reason.strip():
+        raise ValidationFailedError(
+            message_ar="سبب الإنشاء مطلوب: اكتب سبباً موثقاً لإنشاء الحساب",
+            message_en="A documented reason is required to create an account",
+            field="reason",
+        )
+    if reason is not None and len(reason.strip()) < REASON_MIN_LENGTH:
+        raise ValidationFailedError(
+            message_ar=f"سبب الإنشاء قصير جداً (الحد الأدنى {REASON_MIN_LENGTH} أحرف)",
+            message_en=f"The reason must be at least {REASON_MIN_LENGTH} characters",
+            field="reason",
+        )
     service = UserService(session)
+    # Both bodies end here: the modal's single ``role`` and the older ``roles`` list produce
+    # one office, because a person holds one office in the three-office model.
+    if isinstance(payload, CreateUserRequest):
+        office, email = payload.role, f"{payload.username}@sbdma.gov.ye"
+    else:
+        office = payload.role or payload.roles[0]
+        email = str(payload.email) if payload.email else f"{payload.username}@sbdma.gov.ye"
+    written_reason = (reason or "").strip() or (
+        f"إنشاء حساب {payload.username} بدور {office} من سجل المستخدمين"
+    )
     user = await service.create_user(
         principal,
         username=payload.username,
-        email=str(payload.email),
+        email=email,
         full_name_ar=payload.full_name_ar,
         full_name_en=payload.full_name_en,
         password=payload.password,
-        roles=payload.roles,
+        roles=[office],
         department_id=payload.department_id,
-        reason=reason,
+        reason=written_reason,
         ip=client_ip(request),
     )
     await session.commit()

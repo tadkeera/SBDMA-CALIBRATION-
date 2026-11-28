@@ -17,7 +17,7 @@ from app.core.exceptions import (
     ValidationFailedError,
 )
 from app.core.logging import get_logger
-from app.core.mfa import (
+from app.core.mfa import (  # noqa: F401  (kept: the enrolment routes still use these)
     SecretUndecryptable,
     decrypt_secret,
     enforced_roles,
@@ -59,6 +59,7 @@ class AuthService:
         totp_code: str | None = None,
         ip: str | None = None,
         user_agent: str | None = None,
+        actor: User | None = None,
     ) -> tuple[User, Principal, dict[str, str]]:
         user = await self._find_user(username)
         now = datetime.now(timezone.utc)
@@ -127,63 +128,31 @@ class AuthService:
         if rehash:
             user.password_hash = rehash
 
-        # ── second factor (21 CFR Part 11.200(a)(1)(i)) ──────────────────────
-        # Checked *after* the password so a wrong code never reveals that the
-        # password was right, and before the counters are cleared so a failed
-        # code counts toward the same lockout as a failed password.
-        roles = [r.code for r in user.roles] or ["VIEWER"]
-        if user.totp_enabled:
-            matched = None
-            if totp_code:
-                try:
-                    secret = decrypt_secret(user.totp_secret or "")
-                except SecretUndecryptable:
-                    await self.audit.record(
-                        action="MFA_SECRET_UNREADABLE",
-                        entity_type="user",
-                        entity_id=user.id,
-                        actor_label=user.username,
-                        reason="stored TOTP secret could not be decrypted",
-                        ip_address=ip,
-                    )
-                    await self.session.commit()
-                    raise AuthenticationError(
-                        message_ar="تعذّر التحقق من العامل الثاني — راجع مسؤول النظام",
-                        message_en="The second factor could not be verified — contact the administrator",
-                    ) from None
-                matched = verify_code(secret, totp_code, last_used_counter=user.totp_last_counter)
-                if matched is not None:
-                    user.totp_last_counter = matched
-
-            if matched is None:
-                user.failed_login_count += 1
-                if user.failed_login_count >= self.settings.max_failed_logins:
-                    user.locked_until = now + timedelta(minutes=self.settings.lockout_minutes)
-                    user.failed_login_count = 0
-                await self.audit.record(
-                    action="MFA_FAILED",
-                    entity_type="user",
-                    entity_id=user.id,
-                    actor_label=user.username,
-                    reason="missing or invalid second factor" if totp_code else "second factor missing",
-                    ip_address=ip,
-                )
-                await self.session.commit()
-                raise SecondFactorRequiredError()
-        # The role mandates a second factor and this account has not enrolled.
-        # Refusing to sign in at all would strand the user with no way to enrol,
-        # so a session is issued that reaches nothing but the enrolment routes —
-        # the same shape as the forced-password-change gate. See deps.py.
-        enrolment_pending = not user.totp_enabled and mfa_required_for(roles)
-        if enrolment_pending:
+        # ── second factor: removed in release 2.5.0 ──────────────────────────
+        # The laboratory replaced the authentication module and asked for 2FA to be taken
+        # out of the login flow. The columns are left in the table (an existing enrolment is
+        # data, and dropping a column in the same release that deletes accounts is more risk
+        # than it removes) but nothing here reads, requests or verifies a code: the password
+        # is the factor, and the forced-password-change gate below is the control that
+        # replaces the second factor on a freshly issued account.
+        roles = [r.code for r in user.roles] or ["LEGACY"]
+        if "LEGACY" in roles or not set(roles) & set(ROLE_PERMISSIONS):
+            # An archived account: it authenticates and reaches nothing. Saying so plainly is
+            # better than a session that fails on every screen with a permission error.
             await self.audit.record(
-                action="MFA_ENROLMENT_REQUIRED",
+                action="LOGIN_BLOCKED_SUPERSEDED",
                 entity_type="user",
                 entity_id=user.id,
                 actor_label=user.username,
-                reason=f"role mandates a second factor: {sorted(set(roles) & enforced_roles())}",
+                reason="account archived by the 2.5.0 identity reset — no office assigned",
                 ip_address=ip,
             )
+            await self.session.commit()
+            raise AuthenticationError(
+                message_ar="هذا الحساب مؤرشف بعد إعادة بناء نظام الصلاحيات — أنشئ له حساباً جديداً",
+                message_en="This account was archived by the permissions rebuild — create a new one",
+            )
+        enrolment_pending = False
 
         user.failed_login_count = 0
         user.locked_until = None
@@ -199,6 +168,29 @@ class AuthService:
         )
 
         tokens = await self._issue_tokens(user, principal, ip=ip, user_agent=user_agent)
+
+        # A *switch* (2.4.2): an administrator signed in on behalf of another account to
+        # reach a screen only that account can reach. The session is the target's, so every
+        # action is refused exactly as it would be for the target — but the audit names both
+        # people, because the person at the keyboard is the actor.
+        if actor is not None:
+            await self.audit.record(
+                action="SIGN_IN_ON_BEHALF",
+                entity_type="user",
+                entity_id=user.id,
+                actor_label=actor.username,
+                actor_id=actor.id,
+                role_label=Principal.build(
+                    user_id=actor.id,
+                    username=actor.username,
+                    roles=[r.code for r in actor.roles] or ["VIEWER"],
+                    department_id=actor.department_id,
+                ).primary_role,
+                department_id=user.department_id,
+                new_values={"username": user.username, "session_owner": user.username},
+                reason="تسجيل دخول بالنيابة لتنفيذ خطوة لا يملكها الحساب الأصلي",
+                ip_address=ip,
+            )
 
         await self.audit.record(
             action="LOGIN_SUCCESS",

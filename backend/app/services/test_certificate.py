@@ -5,7 +5,8 @@ to hand a customer a document for **one** measurement — an oven temperature ch
 wavelength accuracy verification — without the other nineteen tests in the annex. This
 module renders that document: the same official letterhead, the instrument and reference
 standard identification, the raw readings the analyst entered, the computed results with
-the limit that was applied, the verdict, the date and the three electronic signatures.
+the limit that was applied, the verdict, the date and the two electronic signatures (Analysis, then the Calibration
+Manager who approved it).
 
 It reuses the letterhead and typography of ``report_service`` deliberately rather than
 re-implementing them: a second copy of the header would drift, and the header is the one
@@ -336,12 +337,12 @@ def build_test_certificate_pdf(payload: dict[str, Any]) -> bytes:
         # fingerprint — is kept together: a signature table that breaks between the
         # analyst and the QA approver is exactly the thing an assessor queries. When
         # the block does not fit under section 3 it starts a second page as a whole.
-        # The certificate must state, in words, whether the supervisor and QA have signed —
+        # The certificate must state, in words, whether the analyst and the calibration
+        # manager have signed —
         # a PASS verdict is not an approval, and a sheet that only lists "Analyst" lets a
         # reader assume the review happened. Each row carries the state ("Approved" or
         # "Pending Review"), the name, the timestamp and a place for a wet signature.
         approval = payload.get("approval") or {}
-        supervisor = approval.get("supervisor", {})
         qa_state = approval.get("qa", {})
         analyst_state = approval.get("analyst", {})
 
@@ -352,24 +353,22 @@ def build_test_certificate_pdf(payload: dict[str, Any]) -> bytes:
         def line(entry: dict[str, Any], approved: bool) -> str:
             return "✔ electronically signed" if approved else "______________"
 
+        # Release 2.5.0 — two signatures, and the two are the offices that make the record:
+        # the analyst who entered the readings and the calibration manager who approved them.
+        # The intermediate "lab supervisor" line was part of the seven-role model; a sheet
+        # that still prints an empty supervisor box on an approved certificate invites the
+        # reader to think a step is missing.
         sig_rows = [
             [
-                "Analyst",
+                "Analysis (analyst)",
                 analyst_state.get("status", "Executed"),
                 analyst_state.get("name", "—"),
                 stamp(analyst_state),
                 "✔ " + str(analyst_state.get("at") or "recorded")[:10] if analyst_state.get("at") else "—",
             ],
             [
-                "Lab supervisor",
-                supervisor.get("status", "Pending Review"),
-                supervisor.get("name", "—"),
-                stamp(supervisor),
-                line(supervisor, bool(supervisor.get("at"))),
-            ],
-            [
-                "QA approver",
-                qa_state.get("status", "Pending QA Approval"),
+                "Calibration Manager",
+                qa_state.get("status", "DRAFT — awaiting approval"),
                 qa_state.get("name", "—"),
                 stamp(qa_state),
                 line(qa_state, bool(qa_state.get("at"))),
@@ -382,7 +381,7 @@ def build_test_certificate_pdf(payload: dict[str, Any]) -> bytes:
             Paragraph("5 · Approval status and electronic signatures", st["h2"]),
             _grid_table(
                 st,
-                ["Role", "Status", "Signed by", "Date and time", "Signature"],
+                ["Office", "Status", "Signed by", "Date and time", "Signature"],
                 sig_rows,
                 widths=[26 * mm, 30 * mm, None, 34 * mm, 30 * mm],
                 status_col=1,

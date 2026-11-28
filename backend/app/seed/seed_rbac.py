@@ -18,14 +18,14 @@ DEPARTMENTS = (
     ("QA", "وحدة ضمان الجودة", "Quality Assurance Unit", "مبنى الإدارة — الدور الرابع"),
 )
 
+#: The three offices of release 2.5.0. Whatever a database holds, the seeder writes exactly
+#: these roles and removes any other (see ``seed_rbac``): a leftover office from the old
+#: model would otherwise be assignable from a screen that reads the table rather than the
+#: policy.
 ROLE_META = {
-    "SUPER_ADMIN": ("المدير الأعلى للنظام", "Super Administrator"),
-    "SYSTEM_ADMIN": ("مدير النظام", "System Administrator"),
-    "QA_APPROVER": ("معتمد ضمان الجودة", "QA Approver"),
-    "SUPERVISOR": ("مشرف المختبر", "Supervisor"),
-    "ANALYST": ("محلل مختبر", "Laboratory Analyst"),
-    "ENGINEERING_SERVICE": ("خدمات هندسية وصيانة", "Engineering Service"),
-    "VIEWER": ("مطالع", "Read-only Viewer"),
+    "ADMIN": ("مسؤول النظام", "Administrator"),
+    "CALIBRATION_MANAGER": ("مدير المعايرة", "Calibration Manager"),
+    "ANALYSIS": ("التحليل", "Analysis"),
 }
 
 PERMISSION_META: dict[str, tuple[str, str, str]] = {
@@ -108,5 +108,23 @@ async def seed_rbac(session: AsyncSession) -> dict[str, int]:
                 session.add(RolePermission(role_code=role_code, permission_code=perm))
                 created["role_permissions"] += 1
 
+    await session.flush()
+
+    # Release 2.5.0 — exactly three offices. A role row that is not in the policy is removed
+    # with its grants, along with any grant that points at a permission the policy no longer
+    # knows. This is what makes "the old roles are gone" true for a database seeded by an
+    # earlier version, not only for a fresh one.
+    stale_roles = [r for r in (await session.execute(select(Role))).scalars().all() if r.code not in ROLE_META]
+    for role in stale_roles:
+        for link in (
+            await session.execute(select(RolePermission).where(RolePermission.role_code == role.code))
+        ).scalars().all():
+            await session.delete(link)
+        await session.delete(role)
+        created.setdefault("roles_removed", 0)
+        created["roles_removed"] = int(created.get("roles_removed", 0)) + 1
+    for link in (await session.execute(select(RolePermission))).scalars().all():
+        if link.permission_code not in set(PERMISSIONS):
+            await session.delete(link)
     await session.flush()
     return created

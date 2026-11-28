@@ -143,21 +143,47 @@ async def test_a_run_cannot_have_two_open_deviations(
     assert second.json()["errors"][0]["details"]["reference"] == first.json()["data"]["reference"]
 
 
-async def test_raising_requires_the_permission(client, reviewer, analyst, instrument_id, admin_session):
-    """A reviewer may not raise: the person who saw the failure reports it."""
+async def test_the_bench_raises_and_does_not_close(client, analyst, instrument_id, admin_session):
+    """The boundary that survives the rebuild: whoever measures reports, and does not close.
+
+    The seven-role model separated "reviewer" from "raiser". In the three-office model the
+    separation that matters is inside the deviation's own lifecycle: ``ANALYSIS`` holds
+    ``deviations.raise`` and neither ``deviations.investigate`` nor ``deviations.close``, so a
+    bench account can put a failure on the record and cannot pronounce its own investigation
+    finished. That is a Part 11 rule, and it is what this test pins.
+    """
+    from app.core.rbac import ROLE_PERMISSIONS
+
+    analysis = set(ROLE_PERMISSIONS["ANALYSIS"])
+    assert "deviations.raise" in analysis
+    assert not {"deviations.investigate", "deviations.close"} & analysis
+
     run = await _failing_run(client, analyst, instrument_id, admin_session)
-    response = await client.post(
+    raised = await client.post(
         "/api/v1/deviations",
-        headers=reviewer["hash"],
+        headers=analyst["hash"],
         json={
             "run_id": run["id"],
-            "title": "محاولة فتح انحراف من المراجع",
-            "description": "المراجع الفني لا يملك صلاحية فتح الانحرافات في هذا النظام.",
+            "title": "انحراف نتيجة OOS على تشغيل فيزياء",
+            "description": "نتيجة الحد الأدنى خارج المواصفة؛ يلزم تحقيق وإعادة اختبار.",
             "classification": "MINOR",
         },
     )
-    assert response.status_code == 403
-    assert response.json()["errors"][0]["code"] == "PERMISSION_DENIED"
+    assert raised.status_code == 201, raised.text
+    deviation_id = raised.json()["data"]["id"]
+
+    # the same office may not close what it raised
+    closed = await client.post(
+        f"/api/v1/deviations/{deviation_id}/close",
+        headers=analyst["hash"],
+        json={
+            "capa_action": "RETRAINING_REQUIRED",
+            "capa_notes": "محاولة إغلاق من محرر الانحراف — إعادة تدريب الفني على إجراء التشغيل",
+            "closure_notes": "لا يجب أن يُقبل هذا الإغلاق من محرر الانحراف نفسه",
+        },
+    )
+    assert closed.status_code == 403
+    assert closed.json()["errors"][0]["code"] == "PERMISSION_DENIED"
 
 
 # ──────────────────────────── investigating ──────────────────────────────── #
@@ -274,7 +300,7 @@ async def test_a_closed_deviation_cannot_be_reopened(
 
 
 async def test_the_failed_run_still_cannot_be_approved(
-    client, analyst, qa, reviewer, instrument_id, admin_session
+    client, analyst, qa, instrument_id, admin_session
 ):
     """A deviation documents the failure; it does not make the result acceptable.
 
@@ -283,16 +309,8 @@ async def test_the_failed_run_still_cannot_be_approved(
     """
     run = await _failing_run(client, analyst, instrument_id, admin_session)
 
-    # review is allowed (the reviewer must be able to record what they saw)
-    reviewed = await client.post(
-        f"/api/v1/runs/{run['id']}/review",
-        headers=reviewer["hash"],
-        json={
-            "password": __import__("tests.conftest", fromlist=["PASSWORDS"]).PASSWORDS["reviewer.phys"],
-            "reason": "مراجعة تشغيل غير مطابق ورفعه لضمان الجودة",
-        },
-    )
-    assert reviewed.status_code == 200, reviewed.text
+    # The manager's approval is the second signature in the three-office model; the point of
+    # this test is the refusal that follows, so the chain is cut straight to it.
 
     approval = await client.post(
         f"/api/v1/runs/{run['id']}/approve",
@@ -428,7 +446,7 @@ async def test_a_major_deviation_may_be_closed_by_its_investigator_when_alone(
 
 
 async def test_a_closed_deviation_names_the_retest_that_may_be_approved(
-    client, analyst, qa, reviewer, instrument_id, admin_session
+    client, analyst, qa, qa2, instrument_id, admin_session
 ):
     """The full loop the system previously could not perform.
 
@@ -450,9 +468,9 @@ async def test_a_closed_deviation_names_the_retest_that_may_be_approved(
     # the failing run is still refused, and now says what to do next
     await client.post(
         f"/api/v1/runs/{run['id']}/review",
-        headers=reviewer["hash"],
+        headers=qa["hash"],
         json={
-            "password": __import__("tests.conftest", fromlist=["PASSWORDS"]).PASSWORDS["reviewer.phys"],
+            "password": __import__("tests.conftest", fromlist=["PASSWORDS"]).PASSWORDS["qa.officer"],
             "reason": "مراجعة تشغيل غير مطابق بعد إغلاق الانحراف",
         },
     )
@@ -472,9 +490,9 @@ async def test_a_closed_deviation_names_the_retest_that_may_be_approved(
     # the retest itself proceeds to approval
     await client.post(
         f"/api/v1/runs/{retest['id']}/review",
-        headers=reviewer["hash"],
+        headers=qa2["hash"],
         json={
-            "password": __import__("tests.conftest", fromlist=["PASSWORDS"]).PASSWORDS["reviewer.phys"],
+            "password": __import__("tests.conftest", fromlist=["PASSWORDS"]).PASSWORDS["qa.manager"],
             "reason": "مراجعة تشغيل إعادة الاختبار بعد إصلاح الجهاز",
         },
     )
@@ -490,7 +508,7 @@ async def test_a_closed_deviation_names_the_retest_that_may_be_approved(
 
 
 async def test_the_approval_refusal_tells_an_approver_where_the_deviation_is(
-    client, analyst, qa, reviewer, instrument_id, admin_session
+    client, analyst, qa, instrument_id, admin_session
 ):
     """A dead-end refusal is a defect in its own right."""
     from tests.conftest import PASSWORDS
@@ -499,8 +517,8 @@ async def test_the_approval_refusal_tells_an_approver_where_the_deviation_is(
 
     no_deviation = await client.post(
         f"/api/v1/runs/{run['id']}/review",
-        headers=reviewer["hash"],
-        json={"password": PASSWORDS["reviewer.phys"], "reason": "مراجعة تشغيل غير مطابق"},
+        headers=qa["hash"],
+        json={"password": PASSWORDS["qa.officer"], "reason": "مراجعة تشغيل غير مطابق"},
     )
     assert no_deviation.status_code == 200
     first = await client.post(

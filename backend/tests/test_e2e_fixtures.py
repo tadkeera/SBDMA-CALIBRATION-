@@ -51,30 +51,39 @@ def test_e2e_accounts_exist_in_the_seed_and_have_passwords() -> None:
         )
 
 
-def test_e2e_second_factor_accounts_are_the_enforced_roles() -> None:
-    """The accounts the suite enrols are exactly the roles MFA is enforced for.
+def test_e2e_accounts_carry_the_three_offices_and_no_second_factor() -> None:
+    """The suite signs in with a password and nothing else, as the product now requires.
 
-    Enrolling an account the server does not challenge would hide a real gap; leaving
-    an enforced role out would make the suite fail at sign-in instead of testing it.
+    The old guard checked that the accounts the browser enrols are exactly the roles 2FA was
+    enforced for. Release 2.5.0 removed the factor, so the guard now checks the two things
+    that can still silently rot: every account the suite uses holds one of the three offices,
+    and no browser step anywhere in the suite asks for a code.
     """
     from app.core.rbac import ROLE_PERMISSIONS
     from app.seed.seed_users import SEED_USERS
 
-    from app.core.config import get_settings
-
-    enforced = {role.strip() for role in get_settings().mfa_enforced_roles.split(",") if role.strip()}
-    roles = {row[0]: row[5] for row in SEED_USERS}  # username -> primary role
+    offices = {row[0]: row[5] for row in SEED_USERS}  # username -> primary office
     accounts = _load("accounts.json")
-    mfa_accounts = [key for key in accounts if not key.startswith("_") and key in ("reviewer", "qa")]
 
-    assert mfa_accounts == ["reviewer", "qa"], "the suite enrols the reviewer and the QA officer"
-    for key in mfa_accounts:
-        username = accounts[key]["username"]
-        assert roles[username] in enforced, f"{username} does not mandate a second factor"
-        assert roles[username] in ROLE_PERMISSIONS
-    # and the analyst deliberately does not: it is the account used for the many
-    # sign-ins the suite performs.
-    assert roles[accounts["analyst"]["username"]] not in enforced
+    for key, entry in accounts.items():
+        if key.startswith("_"):
+            continue
+        office = offices[entry["username"]]
+        assert office in ROLE_PERMISSIONS, f"{entry['username']} holds a role the policy does not know"
+        assert office in {"ANALYSIS", "CALIBRATION_MANAGER", "ADMIN"}, office
+
+    # three offices are represented, so a broken office would fail a spec rather than be skipped
+    assert {offices[e["username"]] for k, e in accounts.items() if not k.startswith("_")} == {
+        "ANALYSIS",
+        "CALIBRATION_MANAGER",
+        "ADMIN",
+    }
+
+    # no spec still types a one-time code
+    for spec in (REPO_ROOT / "e2e").glob("*.ts"):
+        text = spec.read_text(encoding="utf-8")
+        for token in ("totp", "one-time code", "authenticator"):
+            assert token not in text.lower(), f"{spec.name} still asks for {token}"
 
 
 def test_playwright_config_points_at_the_e2e_database() -> None:

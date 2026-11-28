@@ -454,6 +454,13 @@ class RunService:
 
         run.overall_status = outcome.overall
         run.completed_at = datetime.now(timezone.utc)
+        instrument = await self.session.get(Instrument, run.instrument_id)
+        # The run is filed under the *unit's* department, never the signer's. A supervisor
+        # who holds no department of its own used to stamp the run with NULL, and a run
+        # filed under no department is invisible in every bench queue — nobody sees the unit
+        # in their list, so nobody reviews it. That is the complaint 2.4.2 fixes.
+        if instrument is not None and instrument.department_id is not None:
+            run.department_id = instrument.department_id
         run.revision += 1
 
         await self.audit.record(
@@ -479,11 +486,11 @@ class RunService:
         # A saved calibration is a request for two signatures. Notifying only at that
         # point — after the results are stored — means a notice never refers to a run
         # that failed to save.
-        instrument_row = await self.session.get(Instrument, run.instrument_id)
+        instrument_row = instrument
         await ApprovalNoticeService(self.session).run_executed(
             run_id=run.id,
             execution_code=run.execution_code,
-            department_id=run.department_id,
+            department_id=instrument.department_id,
             instrument_label=_unit_label(instrument_row),
             overall=outcome.overall,
             test_codes=[t.code for t in scoped],
@@ -529,10 +536,10 @@ class RunService:
                 message_ar="لا يمكن مراجعة تشغيل غير مكتمل — نفّذ Run Calibration أولاً",
                 message_en="An incomplete run cannot be reviewed — execute it first",
             )
-        if run.reviewer_id is not None:
+        if run.reviewer_id is not None and run.reviewer_id == principal.user_id:
             raise ConflictError(
-                message_ar="تم توقيع المراجعة الفنية لهذا التشغيل مسبقاً",
-                message_en="This run already carries a technical review signature",
+                message_ar="وقّعت المراجعة الفنية لهذا التشغيل بنفسك مسبقاً",
+                message_en="You already signed the technical review of this run",
             )
         assert_segregation_of_duties(
             analyst_id=run.analyst_id, reviewer_id=principal.user_id, qa_approver_id=None
@@ -617,11 +624,11 @@ class RunService:
         run = await self._get_run(run_id, principal)
         if run.is_locked:
             raise LockedResultError()
-        if run.reviewer_id is None:
-            raise ConflictError(
-                message_ar="المراجعة الفنية مطلوبة قبل اعتماد ضمان الجودة",
-                message_en="Technical review is required before QA approval",
-            )
+        # Segregation of duties is what must hold, not a fixed number of signatures: the
+        # approver has to be a different person from the analyst, and from the reviewer if
+        # there is one. In the three-office model (2.5.0) the calibration manager's approval
+        # *is* the second signature, so a run that was never technically reviewed is
+        # approvable — the check below is the rule, and it is not weakened.
         if run.overall_status in ("FAIL", "INCOMPLETE"):
             raise ConflictError(
                 message_ar=(
@@ -776,3 +783,139 @@ class RunService:
         if not principal.is_supervisor():
             stmt = stmt.where(CalibrationRun.department_id == principal.department_id)
         return list((await self.session.execute(stmt)).scalars().all())
+
+
+class CertificateShareService:
+    """Sharing an approved certificate with another department.
+
+    The laboratory asked for the action now and the recipient list later, so this service is
+    deliberately the *whole* half that can be built correctly today:
+
+    * **Only an approved certificate can be shared.** The gate is the same one the official
+      PDF uses — a locked, QA-approved run with a certificate fingerprint — because sharing a
+      draft would publish an unapproved result under an official-looking action.
+    * **Only the office that approves can share.** ``calibration.approve`` is required; a
+      bench account cannot publish its own work.
+    * **A recipient must be a real, active department**, and sharing the same certificate with
+      the same department twice is a conflict rather than a silent duplicate
+      (``uq_shared_run_department``).
+    * **The act is audited** (``CERTIFICATE_SHARED``) with the recipient and the note, so the
+      question "who published this result outside the laboratory" has an answer.
+
+    What is *not* built: delivering the document anywhere. The row is the record of the
+    intent; a transport (mail, portal, SFTP) can be added behind this endpoint without
+    changing the table or the gate.
+    """
+
+    def __init__(self, session: AsyncSession) -> None:
+        self.session = session
+        self.audit = AuditService(session)
+
+    async def share(
+        self,
+        *,
+        run_id: uuid.UUID,
+        department_id: uuid.UUID,
+        principal: Principal,
+        note: str | None,
+        ip: str | None = None,
+    ) -> dict:
+        from app.models.rbac import LabDepartment
+        from app.models.runs import SharedCertificate
+
+        principal.require("calibration.approve")
+        run = await self.session.get(CalibrationRun, run_id)
+        if run is None:
+            raise NotFoundError(message_ar="التشغيل غير موجود", message_en="Run not found")
+        if not run.is_locked or run.qa_approved_at is None or not run.certificate_hash:
+            raise ConflictError(
+                message_ar=(
+                    "لا يمكن مشاركة الشهادة قبل اعتمادها — المشاركة تكون للشهادة الرسمية "
+                    "الكاملة بعد اعتماد مدير المعايرة"
+                ),
+                message_en=(
+                    "A certificate can only be shared after approval — the official, full "
+                    "certificate is what gets published"
+                ),
+            )
+        department = await self.session.get(LabDepartment, department_id)
+        if department is None or department.deleted_at is not None or not department.is_active:
+            raise ValidationFailedError(
+                message_ar="القسم المستلم غير موجود أو غير فعّال",
+                message_en="The receiving department does not exist or is not active",
+                field="department_id",
+            )
+        existing = (
+            await self.session.execute(
+                select(SharedCertificate).where(
+                    SharedCertificate.run_id == run.id,
+                    SharedCertificate.department_id == department_id,
+                )
+            )
+        ).scalars().first()
+        if existing is not None:
+            raise ConflictError(
+                message_ar="الشهادة مشاركة مع هذا القسم مسبقاً",
+                message_en="This certificate has already been shared with that department",
+                details={"shared_at": existing.created_at.isoformat()},
+            )
+
+        row = SharedCertificate(
+            id=uuid.uuid4(),
+            run_id=run.id,
+            department_id=department_id,
+            shared_by=principal.user_id,
+            note=(note or "").strip() or None,
+        )
+        self.session.add(row)
+        run.shared_at = run.shared_at or datetime.now(timezone.utc)
+        await self.session.flush()
+        await self.audit.record(
+            action="CERTIFICATE_SHARED",
+            entity_type="calibration_run",
+            entity_id=run.id,
+            actor_label=principal.username,
+            actor_id=principal.user_id,
+            role_label=principal.primary_role,
+            department_id=run.department_id,
+            new_values={
+                "shared_with": str(department_id),
+                "department_code": department.code,
+                "certificate_hash": run.certificate_hash,
+            },
+            reason=(note or "").strip() or f"مشاركة الشهادة مع قسم {department.code}",
+            ip_address=ip,
+        )
+        return {
+            "id": str(row.id),
+            "run_id": str(run.id),
+            "department_id": str(department_id),
+            "department_code": department.code,
+            "shared_at": row.created_at.isoformat() if row.created_at else None,
+        }
+
+    async def shares(self, *, run_id: uuid.UUID, principal: Principal) -> list[dict]:
+        from app.models.rbac import LabDepartment
+        from app.models.runs import SharedCertificate
+
+        principal.require("calibration.approve")
+        rows = (
+            await self.session.execute(
+                select(SharedCertificate, LabDepartment)
+                .join(LabDepartment, LabDepartment.id == SharedCertificate.department_id)
+                .where(SharedCertificate.run_id == run_id)
+                .order_by(SharedCertificate.created_at)
+            )
+        ).all()
+        return [
+            {
+                "id": str(row.id),
+                "department_id": str(row.department_id),
+                "department_code": dept.code,
+                "department_name_ar": dept.name_ar,
+                "department_name_en": dept.name_en,
+                "note": row.note,
+                "shared_at": row.created_at.isoformat() if row.created_at else None,
+            }
+            for row, dept in rows
+        ]

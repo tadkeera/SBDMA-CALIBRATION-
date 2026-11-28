@@ -39,10 +39,16 @@ export const ACCOUNTS: Record<AccountKey, Account> = {
   reviewer: account('reviewer'),
   qa: account('qa'),
   viewer: account('viewer'),
-  // the administrator owns the letterhead (settings.manage) and, like every
-  // administrative role, must present a second factor
+  // the administrator owns the letterhead and the user register
   admin: account('admin'),
 };
 
-/** Roles that mandate a second factor (mirrors `MFA_ENFORCED_ROLES`). */
-export const MFA_ACCOUNTS: AccountKey[] = ['reviewer', 'qa', 'admin'];
+/**
+ * Accounts the suite signs in through the browser before any spec runs.
+ *
+ * Release 2.5.0 removed the second factor, so there is no enrolment step and no
+ * authenticator secret in the harness: every account signs in with a password. The list is
+ * kept (rather than replaced by "all accounts") because these are the five sessions the
+ * specs open, and a sixth account added to the fixture should be a deliberate decision.
+ */
+export const UI_ACCOUNTS: AccountKey[] = ['analyst', 'reviewer', 'qa', 'viewer', 'admin'];

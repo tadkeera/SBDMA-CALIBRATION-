@@ -4,7 +4,7 @@
  *
  * The user-facing behaviour is always driven through the browser; this exists so a
  * test can ask "which run did the analyst just create?" without scraping the DOM,
- * and so global setup can enrol the second factor before any page loads.
+ * and so global setup can take its baseline before any page loads.
  *
  * Authentication is cookie-based (`sbdma_access` / `sbdma_refresh`, httpOnly), so a
  * context that has signed in keeps its session automatically.
@@ -79,7 +79,8 @@ export interface SessionUser {
   username: string;
   roles: string[];
   permissions: string[];
-  mfa_enrolment_required: boolean;
+  /** True until the holder has replaced the password an administrator gave them. */
+  must_change_password: boolean;
 }
 
 export interface LoginResult {
@@ -88,44 +89,21 @@ export interface LoginResult {
 }
 
 /**
- * Password sign-in. A role that mandates a second factor but has not enrolled
- * still returns a restricted session, flagged by `mfa_enrolment_required`.
+ * Password sign-in — one factor, as release 2.5.0 requires.
+ *
+ * A restricted session (`must_change_password`) still signs in successfully: the server
+ * then refuses every route but the password screen. The suite's own accounts are seeded
+ * past that gate, so a spec that hits it is a spec that found a real defect.
  */
 export async function login(
   context: APIRequestContext,
   username: string,
   password: string,
-  totpCode?: string,
 ): Promise<LoginResult> {
   const { data } = await call<LoginResult>(context, 'POST', '/auth/login', {
     username,
     password,
-    ...(totpCode ? { totp_code: totpCode } : {}),
   });
-  return data;
-}
-
-/** Start enrolment: the secret is returned exactly once, for the QR code. */
-export async function enrol(context: APIRequestContext): Promise<{ secret: string }> {
-  const { data } = await call<{ secret: string; otpauth_uri: string }>(
-    context,
-    'POST',
-    '/auth/mfa/enrol',
-  );
-  return data;
-}
-
-/** Prove possession of the pending secret; returns the recovery codes once. */
-export async function activate(
-  context: APIRequestContext,
-  code: string,
-): Promise<{ recovery_codes?: string[] }> {
-  const { data } = await call<{ recovery_codes?: string[] }>(
-    context,
-    'POST',
-    '/auth/mfa/activate',
-    { code },
-  );
   return data;
 }
 

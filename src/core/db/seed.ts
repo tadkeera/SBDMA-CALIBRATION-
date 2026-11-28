@@ -17,62 +17,9 @@ const addDays = (d: Date, n: number) => {
   return x;
 };
 
-export const SEED_USERS: UserAccount[] = [
-  {
-    id: 'usr-001',
-    username: 'admin',
-    fullNameAr: 'مدير النظام الأعلى',
-    fullNameEn: 'Super Administrator',
-    role: 'SUPER_ADMIN',
-    departmentCode: 'CHEM-QC',
-    isActive: true,
-  },
-  {
-    id: 'usr-002',
-    username: 'analyst',
-    fullNameAr: 'أ. سامي الحداد — محلل أول',
-    fullNameEn: 'Sami Al-Haddad — Senior Analyst',
-    role: 'ANALYST',
-    departmentCode: 'CHEM-QC',
-    isActive: true,
-  },
-  {
-    id: 'usr-003',
-    username: 'reviewer',
-    fullNameAr: 'د. منى الشامي — مراجع فني',
-    fullNameEn: 'Dr. Muna Al-Shami — Lab Supervisor',
-    role: 'SUPERVISOR',
-    departmentCode: 'CHEM-QC',
-    isActive: true,
-  },
-  {
-    id: 'usr-004',
-    username: 'qa',
-    fullNameAr: 'أ. نادية باشراحيل — معتمد ضمان الجودة',
-    fullNameEn: 'Nadia Bashaarheel — QA Approver',
-    role: 'QA_APPROVER',
-    departmentCode: 'CHEM-QC',
-    isActive: true,
-  },
-  {
-    id: 'usr-005',
-    username: 'engineer',
-    fullNameAr: 'م. فؤاد الجابري — هندسة وصيانة',
-    fullNameEn: 'Fouad Al-Jabri — Engineering',
-    role: 'ENGINEERING_SERVICE',
-    departmentCode: 'CHEM-QC',
-    isActive: true,
-  },
-  {
-    id: 'usr-006',
-    username: 'viewer',
-    fullNameAr: 'مستخدم استعراض',
-    fullNameEn: 'Viewer',
-    role: 'VIEWER',
-    departmentCode: 'CHEM-QC',
-    isActive: true,
-  },
-];
+// The browser no longer keeps a copy of the user register (see `db/database.ts`, version 2).
+// `UserAccount` is still the shape the *server's* answer is mapped into, which is where the
+// accounts come from: one identity register, in PostgreSQL, audited.
 
 export const SEED_INSTRUMENTS: Instrument[] = [
   {
@@ -348,9 +295,8 @@ export async function seedIfEmpty(): Promise<{ seeded: boolean }> {
 
   await database.transaction(
     'rw',
-    [database.instruments, database.referenceEquipment, database.referenceStandards, database.users, database.audit, database.settings],
+    [database.instruments, database.referenceEquipment, database.referenceStandards, database.audit, database.settings],
     async () => {
-      await database.users.bulkPut(SEED_USERS);
       await database.instruments.bulkPut(SEED_INSTRUMENTS);
       await database.referenceEquipment.bulkPut(SEED_REFERENCE_EQUIPMENT);
       await database.referenceStandards.bulkPut(SEED_REFERENCE_STANDARDS);
@@ -363,7 +309,7 @@ export async function seedIfEmpty(): Promise<{ seeded: boolean }> {
       ]);
       await appendAudit({
         actor: 'SYSTEM (seeder)',
-        role: 'SYSTEM_ADMIN',
+        role: 'ADMIN',
         action: 'SEED_PROTOCOL_BLUEPRINT',
         entity: 'calibration_protocol',
         entityId: 'SHIMADZU-LC2050C-UV-CAL',

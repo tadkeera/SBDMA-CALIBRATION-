@@ -298,12 +298,15 @@ class ExportService:
         ``stage="PROVISIONAL"`` produces the *draft* of the same document for a run that
         has been executed but not yet reviewed and approved. It exists because the
         laboratory has to see where a result stands in the approval cycle — "Pending
-        Review" or "Pending QA Approval", with the names and dates that are already known
+        Approval" against the calibration manager's row, with the names and dates already known
         — without that sheet ever passing for a certificate. It is watermarked across the
         page, its footer says DRAFT, and it is audited under its own action, so a draft in
         a folder can never be mistaken for the signed record.
         """
-        provisional = str(stage).upper() == "PROVISIONAL"
+        # The laboratory's own vocabulary (2.5.0): a saved calibration is DRAFT, and the full
+        # official certificate exists only after the calibration manager approves. Both
+        # spellings are accepted so a client written before the rebuild keeps working.
+        provisional = str(stage).upper() in {"PROVISIONAL", "DRAFT"}
         principal.require("reports.export")
         data = await self._load(run_id, principal)
         run: CalibrationRun = data["run"]
@@ -458,15 +461,18 @@ class ExportService:
                 "at": ExportService._iso(run.started_at),
                 "status": "Executed",
             },
-            "supervisor": {
+            # The optional intermediate review is still recorded (the signature check on the
+            # approval path reads it), but the certificate prints two offices: the analyst who
+            # entered the readings and the calibration manager who approved them.
+            "review": {
                 "name": reviewer.username if reviewer else "—",
                 "at": ExportService._iso(run.reviewed_at),
-                "status": "Approved" if run.reviewed_at else "Pending Review",
+                "status": "Recorded" if run.reviewed_at else "Not recorded",
             },
             "qa": {
                 "name": approver.username if approver else "—",
                 "at": ExportService._iso(run.qa_approved_at),
-                "status": "Approved" if run.qa_approved_at else "Pending QA Approval",
+                "status": "Approved" if run.qa_approved_at else "Pending Approval",
             },
         }
 

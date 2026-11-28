@@ -92,6 +92,10 @@ class RunOut(BaseModel):
     ambient_temp_c: str | None = None
     ambient_humidity: str | None = None
     certificate_hash: str | None = None
+    #: Release 2.5.0 — when this certificate was first published to another department.
+    #: ``None`` means "not shared yet", which is what the Share card on the approvals screen
+    #: reads; the list of recipients is ``GET /runs/{id}/certificate/shares``.
+    shared_at: datetime | None = None
     is_locked: bool
     revision: int
     started_at: datetime

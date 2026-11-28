@@ -39,7 +39,7 @@ async def _create(client, session, **overrides):
         "full_name_ar": "محلل جديد",
         "full_name_en": "New Analyst",
         "password": "N3w-Analyst-Pass!x",
-        "roles": ["ANALYST"],
+        "roles": ["ANALYSIS"],
         "department_id": None,
     }
     body.update(overrides)
@@ -77,7 +77,7 @@ async def test_create_requires_a_documented_reason(client, prepared_db):
             "full_name_ar": "مستخدم",
             "full_name_en": "User",
             "password": "N3w-Analyst-Pass!x",
-            "roles": ["ANALYST"],
+            "roles": ["ANALYSIS"],
         },
     )
     assert response.status_code == 422
@@ -92,7 +92,7 @@ async def test_admin_creates_an_analyst_who_must_change_password(client, prepare
     assert response.status_code == 201, response.text
     data = response.json()["data"]
     assert data["username"] == "new.analyst"
-    assert data["roles"] == ["ANALYST"]
+    assert data["roles"] == ["ANALYSIS"]
     assert data["is_active"] is True
     # the administrator chose this password, so the user must replace it
     assert data["must_change_password"] is True
@@ -147,10 +147,10 @@ async def test_the_administrator_of_accounts_may_appoint_an_approver(client, pre
         admin,
         username="appointed.qa",
         email="appointed.qa@sbdma.gov.ye",
-        roles=["QA_APPROVER"],
+        roles=["CALIBRATION_MANAGER"],
     )
     assert response.status_code == 201, response.text
-    assert response.json()["data"]["roles"] == ["QA_APPROVER"]
+    assert response.json()["data"]["roles"] == ["CALIBRATION_MANAGER"]
 
     # the decision is audited, with the granting actor named
     audit = await client.get(
@@ -173,18 +173,58 @@ async def test_the_administrator_of_accounts_may_promote_an_existing_user(client
     response = await client.patch(
         f"/api/v1/users/{uid}",
         headers=admin["hash"],
-        json={"roles": ["QA_APPROVER"], "reason": REASON},
+        json={"roles": ["CALIBRATION_MANAGER"], "reason": REASON},
     )
     assert response.status_code == 200, response.text
     listing = await client.get("/api/v1/users", headers=admin["hash"])
     row = next(u for u in listing.json()["data"] if u["id"] == uid)
-    assert row["roles"] == ["QA_APPROVER"]
+    assert row["roles"] == ["CALIBRATION_MANAGER"]
 
 
-async def test_admin_cannot_assign_a_role_above_its_own_rank(client, prepared_db):
+async def test_the_appointing_office_may_hand_out_every_role(client, prepared_db):
+    """Release 2.4.3 — "the administrator creates an account with *any* role".
+
+    Until 2.4.2 a rank veto stopped the system administrator from minting a super
+    administrator, on the reasoning that nobody hands out an office above their own. The
+    laboratory decided otherwise: the office trusted with ``users.manage`` and
+    ``authority.grant`` is trusted with the register, and a rank veto that outlives that
+    decision only produces a screen that offers a role the server then refuses.
+
+    The rank itself has not gone anywhere — it still orders the roles, still decides who may
+    edit the matrix, and ``ROLE_RANK`` is still what the screens read. What it no longer does
+    is veto an appointment made by the appointing office.
+    """
     admin = await _sysadmin(client)
-    response = await _create(client, admin, roles=["SUPER_ADMIN"])
-    assert response.status_code == 403
+    response = await _create(
+        client, admin, username="second.root", email="second.root@sbdma.gov.ye", roles=["ADMIN"]
+    )
+    assert response.status_code == 201, response.text
+    assert response.json()["data"]["roles"] == ["ADMIN"]
+
+    # the same authority applies to an *edit*: an existing account can be raised to the top
+    made = await _create(
+        client, admin, username="promoted.officer", email="promoted.officer@sbdma.gov.ye", roles=["VIEWER"]
+    )
+    assert made.status_code == 201, made.text
+    promoted = await client.patch(
+        f"/api/v1/users/{made.json()['data']['id']}?reason=" + "ترقية إلى مدير أعلى بقرار المالك",
+        headers=admin["hash"],
+        json={"roles": ["ADMIN"], "reason": "ترقية إلى مدير أعلى بقرار المالك"},
+    )
+    assert promoted.status_code == 200, promoted.text
+    assert promoted.json()["data"]["roles"] == ["ADMIN"]
+
+
+async def test_the_bench_still_may_not_appoint_anyone(client, prepared_db):
+    """Everyone without ``authority.grant`` keeps the rule it had.
+
+    A supervisor holds ``users.manage``? No — but the interesting case is an office that
+    holds the account register *without* the grant, and that is what this pins: the grant,
+    not the register, is what authorises an appointment.
+    """
+    bench = await _login(client, "supervisor.phys")
+    response = await _create(client, bench, username="bench.made", email="bench.made@sbdma.gov.ye", roles=["ANALYSIS"])
+    assert response.status_code == 403, response.text
 
 
 async def test_super_admin_may_appoint_an_approver(client, prepared_db):
@@ -197,10 +237,10 @@ async def test_super_admin_may_appoint_an_approver(client, prepared_db):
     """
     root = await _admin(client)
     response = await _create(
-        client, root, username="second.qa", email="second.qa@sbdma.gov.ye", roles=["QA_APPROVER"]
+        client, root, username="second.qa", email="second.qa@sbdma.gov.ye", roles=["CALIBRATION_MANAGER"]
     )
     assert response.status_code == 201, response.text
-    assert response.json()["data"]["roles"] == ["QA_APPROVER"]
+    assert response.json()["data"]["roles"] == ["CALIBRATION_MANAGER"]
 
     # and the creation is in the audit chain with the granting actor named
     audit = await client.get("/api/v1/audit", headers=root["hash"], params={"action": "USER_CREATED"})
@@ -216,7 +256,7 @@ async def test_an_approver_may_not_appoint_an_administrator(client, prepared_db)
     """
     qa = await _login(client, "qa.manager")
     above = await _create(
-        client, qa, username="up.rank", email="up.rank@sbdma.gov.ye", roles=["SUPER_ADMIN"]
+        client, qa, username="up.rank", email="up.rank@sbdma.gov.ye", roles=["ADMIN"]
     )
     assert above.status_code in (403, 404)
     admin_role = await _create(
@@ -224,7 +264,7 @@ async def test_an_approver_may_not_appoint_an_administrator(client, prepared_db)
         qa,
         username="up.admin",
         email="up.admin@sbdma.gov.ye",
-        roles=["SYSTEM_ADMIN"],
+        roles=["ADMIN"],
     )
     assert admin_role.status_code == 403
     details = admin_role.json()["errors"][0]["details"]
@@ -248,7 +288,7 @@ async def test_admin_cannot_change_its_own_roles(client, prepared_db):
     response = await client.patch(
         f"/api/v1/users/{own_id}",
         headers=admin["hash"],
-        json={"roles": ["SYSTEM_ADMIN", "ANALYST"], "reason": REASON},
+        json={"roles": ["ADMIN", "ANALYSIS"], "reason": REASON},
     )
     assert response.status_code == 403
 
@@ -429,14 +469,72 @@ async def test_unknown_user_is_404_not_500(client, prepared_db):
     assert response.status_code == 404
 
 
-async def test_roles_endpoint_marks_approver_roles_unassignable(client, prepared_db):
+async def test_roles_endpoint_offers_the_approver_role_to_an_administrator(client, prepared_db):
+    """2.4.2 — the flag follows the rule the laboratory set in 2.4.0.
+
+    Until 2.4.0 only a super administrator could hand out approval authority, and this test
+    asserted that the role list marked ``QA_APPROVER`` unassignable for everyone else. The
+    laboratory then decided (2.4.0, restated in 2.4.2) that an administrator of accounts may
+    award the signature — and the list kept refusing to offer it, so the create form
+    disabled the option the server would have accepted. The flag and the write path must
+    answer the same question the same way.
+    """
     admin = await _admin(client)
     response = await client.get("/api/v1/users/roles", headers=admin["hash"])
     assert response.status_code == 200
     roles = {r["code"]: r for r in response.json()["data"]}
-    assert roles["QA_APPROVER"]["assignable"] is False
-    assert roles["ANALYST"]["assignable"] is True
-    assert "calibration.approve" in roles["QA_APPROVER"]["permissions"]
+    assert roles["CALIBRATION_MANAGER"]["assignable"] is True
+    assert roles["ANALYSIS"]["assignable"] is True
+    assert "calibration.approve" in roles["CALIBRATION_MANAGER"]["permissions"]
+    # what is still refused is a role *above* the actor — and the bench cannot read the
+    # user register at all, which is the first of those two limits
+    bench = await _login(client, "supervisor.phys")
+    assert (await client.get("/api/v1/users/roles", headers=bench["hash"])).status_code == 403
+
+
+async def test_only_the_register_office_sees_a_role_as_assignable(client, prepared_db):
+    """Conferring an office and holding ``users.manage`` are the same permission in 2.5.0.
+
+    The old model had two administrative offices and a rank veto between them, so the
+    interesting assertion was that ``sys.admin`` could appoint a signature it did not hold.
+    There is one administrative office now, and the assertion that still matters is the one
+    an auditor asks: an office without ``users.manage`` may not even *see* the roles as
+    assignable, and a request that tries anyway is refused by the server.
+    """
+    manager = await _login(client, "qa.officer")
+    me = (await client.get("/api/v1/auth/me", headers=manager["hash"])).json()["data"]
+    assert "users.manage" not in me["permissions"]
+
+    # the list itself is a register screen, so the manager cannot read it at all
+    denied_list = await client.get("/api/v1/users/roles", headers=manager["hash"])
+    assert denied_list.status_code == 403
+
+    denied_write = await client.post(
+        "/api/v1/users?reason=محاولة تعيين حساب من خارج مكتب السجل",
+        headers=manager["hash"],
+        json={
+            "username": "sneaky.manager",
+            "email": "sneaky.manager@sbdma.gov.ye",
+            "full_name_ar": "حساب مرفوض",
+            "full_name_en": "Refused account",
+            "password": "Sneaky-Pass!2026x",
+            "roles": ["ADMIN"],
+        },
+    )
+    assert denied_write.status_code == 403
+    assert denied_write.json()["errors"][0]["code"] == "PERMISSION_DENIED"
+
+    # and the administrator sees all three offices as assignable
+    admin = await _admin(client)
+    listed = {
+        r["code"]: r
+        for r in (await client.get("/api/v1/users/roles", headers=admin["hash"])).json()["data"]
+    }
+    assert {code for code, row in listed.items() if row["assignable"]} == {
+        "ANALYSIS",
+        "CALIBRATION_MANAGER",
+        "ADMIN",
+    }
 
 
 async def test_ip_throttle_fires_before_the_account_lockout(client, prepared_db):

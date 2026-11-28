@@ -4,16 +4,15 @@ This is the one module where an administrator can hand out authority, so every
 write is governed by constraints that are checked in the service *and* recorded
 in the audit chain:
 
-1. **No privilege escalation.** An actor may only grant permissions it holds and
-   may only assign roles at or below its own rank (``Principal.assert_can_grant``
-   / ``assert_role_assignable``).
-2. **Part 11 separation of duties.** The roles that execute, review and approve a
-   calibration must not be handed out by someone who would then be able to
-   approve their own work. Administering accounts (``users.manage``) and holding
-   an approval role are mutually exclusive: an administrator can neither create
-   nor grant ``calibration.approve`` / ``limits.approve``. Real QA authority is
-   established out of band by the system owner, not by the administrator who
-   happens to be on duty.
+1. **One authority to appoint.** An office holding ``authority.grant`` — the super
+   administrator and the administrator of accounts — may create or edit an account
+   with any role, including one above its own rank. Everyone else may only hand out
+   what they hold themselves (``Principal.assert_can_grant``).
+2. **Part 11 separation of duties, at the run.** Nobody signs a calibration they
+   executed. That rule lives on the run (``assert_segregation_of_duties``) and in a
+   database constraint, and it is what makes rule 1 safe: an administrator that
+   appoints an approver still cannot approve the approver's work, because it does
+   not hold ``calibration.approve`` itself.
 3. **No self-service on your own authority.** You cannot change your own roles,
    re-activate your own disabled account, or reset your own password through the
    admin path (the audited ``/auth/change-password`` flow exists for that).
@@ -82,29 +81,38 @@ class UserService:
             )
 
     def _assert_can_assign(self, principal: Principal, codes: list[str]) -> None:
-        """Every role handed out must be within the actor's own authority.
+        """Conferring an office is one authority, not a permission-by-permission audit.
 
-        Four checks, in this order:
+        Release 2.4.3 replaced the two earlier rules (rank, and "you may only hand out
+        permissions you hold") with a single governance permission, because the two fought
+        each other and produced refusals the laboratory had not asked for: a system
+        administrator holds ``users.manage`` and ``authority.grant`` — the office whose whole
+        job is accounts — yet could not appoint an analyst, because it does not run
+        calibrations itself.
 
-        1. the role may not outrank the actor (``assert_role_assignable``);
-        2. a role that carries an electronic signature (``SIGNOFF_PERMISSIONS``) may only
-           be handed out by an actor holding ``authority.grant``. Since release 2.4.0 the
-           super administrator *and* the administrator of accounts both hold it, because
-           the laboratory asked that an administrator be able to award the QA signature;
-           QA holds it so a second approver can be appointed during an absence;
-        3. a role's signature permissions must be *delegable affairs*, not personal ones:
-           ``authority.grant`` is held by QA and is granted with the role, while
-           ``calibration.approve`` / ``limits.approve`` are the new approver's own to
-           exercise. Every other permission a role carries must be held by the actor — an
-           administrator may award the approval office without first being a QA approver,
-           which is exactly the decision the laboratory wanted to be possible;
-        4. the run-level rule that keeps this safe is elsewhere and unchanged: nobody signs
-           a calibration they executed (``assert_segregation_of_duties``, enforced again by
-           the database). Thus an administrator who appoints an approver still cannot
-           approve their own work, because they do not hold ``calibration.approve`` at all.
+        The rule now, in full:
+
+        1. **``authority.grant`` is the right to appoint, and it covers every role.** The
+           holder may create or edit an account with any role, including one ranked above its
+           own (the super administrator, for instance): the office that is trusted with the
+           account register is trusted with the register. ``ROLE_RANK`` still describes the
+           hierarchy — it orders the screens and it is shown in the role list — but it no
+           longer vetoes an appointment.
+        2. **Everyone else stays where they were.** An actor without ``authority.grant``
+           cannot hand out a role that carries a signature, and cannot hand out a permission
+           it does not hold itself (``assert_can_grant``).
+        3. **Segregation of duties is untouched, and it is what keeps this safe.** Nobody
+           signs a calibration they executed; it is enforced at the run level on every
+           approval and again by a database constraint. An administrator who appoints an
+           approver still cannot approve its work, because it does not hold
+           ``calibration.approve`` at all — and a signature that a session does not hold
+           cannot be borrowed either (``POST /auth/sign-in-as`` refuses such an account).
+        4. **The new account still cannot agree with its appointer by construction.** The
+           appointment is written to the audit chain with the actor, the target and the
+           reason (``USER_CREATED`` / ``USER_UPDATED``), which is the record a Part 11
+           inspector reads.
         """
         for code in codes:
-            principal.assert_role_assignable(code)
             carried = ROLE_PERMISSIONS.get(code, ())
             signature = SIGNATURE_PERMISSIONS & set(carried)
             if signature and not principal.has("authority.grant"):
@@ -122,11 +130,11 @@ class UserService:
                     field="roles",
                     details={"role": code, "blocked_permissions": sorted(signature)},
                 )
+            if principal.has("authority.grant"):
+                # the appointing office confers the office; it does not practise the new
+                # member's permissions, and it does not have to hold them first
+                continue
             for permission in carried:
-                if permission in SIGNATURE_PERMISSIONS and principal.has("authority.grant"):
-                    # the grant itself is the delegated authority: the appointing office
-                    # does not practise the new approver's signature, it confers it
-                    continue
                 principal.assert_can_grant(permission)
 
     async def _load_user(self, user_id: uuid.UUID) -> User:

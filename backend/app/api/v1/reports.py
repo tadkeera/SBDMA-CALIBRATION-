@@ -56,8 +56,11 @@ async def test_certificate(
     principal: PrincipalDep,
     stage: str = Query(
         default="OFFICIAL",
-        pattern="^(?i)(official|provisional)$",
-        description="OFFICIAL = الشهادة الموقّعة، PROVISIONAL = مسودة غير صالحة كشهادة",
+        pattern="^(?i)(official|full|provisional|draft)$",
+        description=(
+            "OFFICIAL (و FULL) = الشهادة الرسمية الكاملة بعد الاعتماد، "
+            "PROVISIONAL (و DRAFT) = مسودة غير صالحة كشهادة"
+        ),
     ),
 ):
     """One test, one document — same letterhead, same gate as the run certificate.

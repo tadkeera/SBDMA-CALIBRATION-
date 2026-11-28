@@ -6,6 +6,7 @@ import {
   FileSignature,
   GitCompareArrows,
   Lock,
+  Share2,
   ShieldAlert,
   ShieldCheck,
   XCircle,
@@ -525,6 +526,7 @@ export default function QaPage() {
                         )}
                       </div>
                     </Card>
+                    <ShareCertificateCard run={run} canShare={canApprove} />
                   </>
                 )}
               </>
@@ -659,5 +661,137 @@ export default function QaPage() {
         onConfirm={performSigned}
       />
     </div>
+  );
+}
+
+// ────────────────────────── sharing with other departments ────────────────── //
+
+/**
+ * "Share with other departments" — the action the laboratory asked for, gated by the server.
+ *
+ * It appears only for an approved run, and only for an office holding ``calibration.approve``:
+ * publishing a result outside the laboratory is the approver's act, not the bench's, and the
+ * server enforces both conditions whatever this component renders. The recipient list is the
+ * department catalogue, so a target that is added to the laboratory later appears here with no
+ * code change; a department that has already received the certificate is shown with the date
+ * instead of being offered again (the server answers 409 for a repeat).
+ */
+function ShareCertificateCard({ run, canShare }: { run: RunRecord; canShare: boolean }) {
+  const { t, lang, notify } = useApp();
+  const [departments, setDepartments] = useState<Array<{ id: string; code: string; name_ar: string; name_en: string }>>([]);
+  const [shares, setShares] = useState<Array<{ id: string; department_id: string; department_code: string; shared_at: string | null }>>([]);
+  const [target, setTarget] = useState('');
+  const [note, setNote] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const load = useCallback(async () => {
+    try {
+      const [catalogue, existing] = await Promise.all([api.departments(), api.certificateShares(run.id)]);
+      setDepartments(catalogue);
+      setShares(existing);
+    } catch {
+      // a run that is not approved yet answers 409 here; the card stays empty rather than noisy
+    }
+  }, [run.id]);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  const shared = new Set(shares.map((row) => row.department_id));
+  const available = departments.filter((row) => !shared.has(row.id));
+
+  const submit = async () => {
+    if (busy || !target) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await api.shareCertificate(run.id, { department_id: target, note: note.trim() || undefined });
+      notify(
+        'success',
+        t('شُوركت الشهادة', 'Certificate shared'),
+        t('سُجّل النشر في سجل التدقيق باسمك.', 'The publication was written to the audit trail under your name.'),
+      );
+      setTarget('');
+      setNote('');
+      await load();
+    } catch (cause) {
+      const text = cause instanceof ApiError ? cause.text(lang) : String(cause);
+      setError(text);
+      notify('error', t('تعذر المشاركة', 'Sharing refused'), text);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Card
+      title={t('مشاركة الشهادة مع أقسام أخرى', 'Share with other departments')}
+      subtitle={t(
+        'المشاركة تكون للشهادة الرسمية الكاملة بعد الاعتماد، وهي من صلاحية مدير المعايرة، وتُدوَّن في سجل التدقيق.',
+        'Only the full, approved certificate can be shared, only by the calibration manager, and every publication is audited.',
+      )}
+    >
+      {!canShare ? (
+        <p className="text-[11.5px]" style={{ color: 'var(--text-muted)' }}>
+          {t('المشاركة تتطلب صلاحية الاعتماد.', 'Sharing requires the approval permission.')}
+        </p>
+      ) : !run.isLocked ? (
+        <p className="text-[11.5px]" style={{ color: 'var(--warn)' }}>
+          {t('تتاح المشاركة بعد اعتماد الشهادة.', 'Sharing opens once the certificate is approved.')}
+        </p>
+      ) : (
+        <div className="space-y-2.5">
+          {shares.length > 0 && (
+            <ul className="flex flex-wrap gap-1.5">
+              {shares.map((row) => (
+                <li
+                  key={row.id}
+                  className="rounded-full px-2 py-0.5 text-[10.5px]"
+                  style={{ background: 'var(--brand-soft)', color: 'var(--brand)' }}
+                >
+                  {row.department_code}
+                  {row.shared_at ? ` · ${row.shared_at.slice(0, 10)}` : ''}
+                </li>
+              ))}
+            </ul>
+          )}
+
+          {available.length === 0 ? (
+            <p className="text-[11.5px]" style={{ color: 'var(--text-muted)' }}>
+              {t('شُوركت مع كل الأقسام.', 'Shared with every department.')}
+            </p>
+          ) : (
+            <div className="flex flex-wrap items-end gap-2">
+              <label className="min-w-[180px] flex-1">
+                <span className="label">{t('القسم المستلم', 'Receiving department')}</span>
+                <select className="input" value={target} onChange={(e) => setTarget(e.target.value)}>
+                  <option value="">—</option>
+                  {available.map((row) => (
+                    <option key={row.id} value={row.id}>
+                      {lang === 'ar' ? row.name_ar : row.name_en} — {row.code}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="min-w-[180px] flex-1">
+                <span className="label">{t('ملاحظة (اختياري)', 'Note (optional)')}</span>
+                <input className="input" value={note} onChange={(e) => setNote(e.target.value)} />
+              </label>
+              <button className="btn btn-primary" disabled={busy || !target} onClick={() => void submit()}>
+                <Share2 size={14} /> {busy ? t('جارٍ المشاركة…', 'Sharing…') : t('مشاركة', 'Share')}
+              </button>
+            </div>
+          )}
+
+          {error && (
+            <p className="text-[11.5px]" style={{ color: 'var(--fail)' }}>
+              {error}
+            </p>
+          )}
+        </div>
+      )}
+    </Card>
   );
 }

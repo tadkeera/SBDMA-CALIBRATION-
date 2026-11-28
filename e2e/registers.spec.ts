@@ -4,7 +4,7 @@
  * chain verification, which must still be intact after the approvals this suite
  * performed.
  *
- * The audit trail needs `audit.view`, which belongs to QA_APPROVER and the admins,
+ * The audit trail needs `audit.view`, which belongs to the calibration manager and the
  * not to an analyst; that test therefore runs in the QA session from global setup.
  */
 

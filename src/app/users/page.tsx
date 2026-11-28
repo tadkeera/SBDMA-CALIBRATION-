@@ -1,10 +1,12 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useRouter } from 'next/navigation';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   KeyRound,
   Lock,
   LockOpen,
+  LogIn,
   Search,
   ShieldAlert,
   ShieldCheck,
@@ -19,13 +21,26 @@ import { ApiError, api, type ServerManagedUser, type ServerRoleOption } from '@/
 /**
  * Account administration.
  *
- * The server is the authority on what may be granted: it refuses roles above
- * your rank and refuses approval roles to anyone who administers accounts, so
- * this page only *reflects* those rules. The UI still marks the forbidden
+ * The server is the authority on what may be granted: since 2.4.3 an office holding
+ * ``authority.grant`` may appoint any role, including one above its own rank, and every
+ * other office may only hand out what it holds itself. This page only *reflects* that
+ * answer — it never decides it. The UI still marks the forbidden
  * options clearly instead of hiding them — an operator who cannot see why an
  * action is unavailable will keep retrying it, and "why" is an audit question.
  */
+/** Roles whose session is not delegable: an approval signature belongs to a person. */
+/**
+ * Offices whose session may not be borrowed through "sign in as".
+ *
+ * The administrator's is excluded because a borrowed administrative session would let the
+ * borrower administer the register as somebody else; the API refuses the same two and the
+ * client only hides the button. (Until 2.5.0 this list named QA_APPROVER and SUPER_ADMIN;
+ * the three-office model spells them CALIBRATION_MANAGER and ADMIN.)
+ */
+const SIGNATURE_ROLES = new Set(['CALIBRATION_MANAGER', 'ADMIN']);
+
 export default function UsersPage() {
+  const router = useRouter();
   const { t, lang, notify, can, user: me } = useApp();
   const allowed = can('users.manage');
 
@@ -38,6 +53,9 @@ export default function UsersPage() {
 
   const [createOpen, setCreateOpen] = useState(false);
   const [target, setTarget] = useState<ServerManagedUser | null>(null);
+  // the switch dialog: reach a screen only another account can reach, without ever being
+  // told that account's password out of band
+  const [switchTo, setSwitchTo] = useState<ServerManagedUser | null>(null);
 
   const load = useCallback(async () => {
     if (!allowed) {
@@ -225,10 +243,30 @@ export default function UsersPage() {
                           : '—'}
                       </td>
                       <td>
-                        <button className="btn btn-ghost" onClick={() => setTarget(row)} disabled={isMe}>
-                          <UserCog size={15} />
-                          {t('إدارة', 'Manage')}
-                        </button>
+                        <div className="flex flex-wrap gap-1.5">
+                          <button className="btn btn-ghost" onClick={() => setTarget(row)} disabled={isMe}>
+                            <UserCog size={15} />
+                            {t('إدارة', 'Manage')}
+                          </button>
+                          {/* A session may not be borrowed for an account carrying a
+                              signature (the API refuses it): the signature is the person's. */}
+                          {!isMe &&
+                            row.is_active &&
+                            !row.must_change_password &&
+                            !row.roles.some((code) => SIGNATURE_ROLES.has(code)) && (
+                              <button
+                                className="btn btn-ghost"
+                                onClick={() => setSwitchTo(row)}
+                                title={t(
+                                  'تنفيذ خطوة لا يملكها حسابك — بكلمة مرور ذلك الحساب، ويُدوَّن في سجل التدقيق',
+                                  'Perform a step your account cannot — with that account’s password, audited',
+                                )}
+                              >
+                                <LogIn size={15} />
+                                {t('الدخول به', 'Sign in as')}
+                              </button>
+                            )}
+                        </div>
                       </td>
                     </tr>
                   );
@@ -255,6 +293,22 @@ export default function UsersPage() {
         />
       )}
 
+      {switchTo && (
+        <SignInAsDialog
+          target={switchTo}
+          onClose={() => setSwitchTo(null)}
+          onSwitched={async () => {
+            setSwitchTo(null);
+            notify(
+              'success',
+              t('انتقلت الجلسة إلى الحساب الآخر', 'The session switched'),
+              t('سُجّل الدخول بالنيابة في سجل التدقيق.', 'The sign-in on behalf was written to the audit trail.'),
+            );
+            router.replace('/');
+          }}
+        />
+      )}
+
       {target && (
         <ManageUserDialog
           user={target}
@@ -273,6 +327,25 @@ export default function UsersPage() {
 
 // ───────────────────────────── create ────────────────────────────────────── //
 
+/**
+ * The create-account modal — five fields, as the laboratory asked for.
+ *
+ * `username`, `password`, the single office (a `<select>`, not a checklist: a person holds
+ * one office in this model), and the two full names. Nothing else is asked, because nothing
+ * else is a decision the person creating the account has to make:
+ *
+ * * the e-mail address is derived by the server from the username;
+ * * the department is inherited from the account that creates the user;
+ * * the reason is composed from those fields unless the actor types one, and it is written
+ *   to the audit chain either way.
+ *
+ * Two behaviours matter as much as the field list. The submit button is disabled while the
+ * request is in flight and the handler refuses a second call (`busy` plus the `submitting`
+ * ref), because a double-click on a slow connection used to create two identical accounts
+ * and the second one failed on the unique constraint *after* the first had been audited. And
+ * the form is validated against the server's own rules before it is sent, so the person
+ * reads "the password needs 12 characters" instead of a 422 from an endpoint they cannot see.
+ */
 function CreateUserDialog({
   roles,
   busy,
@@ -284,131 +357,181 @@ function CreateUserDialog({
   onClose: () => void;
   onSubmit: (payload: {
     username: string;
-    email: string;
     full_name_ar: string;
     full_name_en: string;
     password: string;
-    roles: string[];
+    role: string;
     reason: string;
   }) => Promise<void>;
 }) {
   const { t, lang } = useApp();
   const [form, setForm] = useState({
     username: '',
-    email: '',
     full_name_ar: '',
     full_name_en: '',
     password: '',
     reason: '',
   });
-  const [selected, setSelected] = useState<string[]>(['ANALYST']);
+  // the office is a single choice; the default is the least powerful one, never the most
+  const selectable = roles.filter((role) => role.assignable);
+  const [role, setRole] = useState<string>(selectable[0]?.code ?? 'ANALYSIS');
+  const [submitting, setSubmitting] = useState(false);
+  const inFlight = useRef(false);
 
-  const toggle = (code: string) =>
-    setSelected((prev) => (prev.includes(code) ? prev.filter((c) => c !== code) : [...prev, code]));
+  const problems = useMemo(() => {
+    const list: string[] = [];
+    if (!/^[a-z0-9][a-z0-9._-]{2,39}$/i.test(form.username.trim())) {
+      list.push(t('اسم المستخدم: 3 أحرف على الأقل، حروف وأرقام ونقطة أو شرطة فقط', 'Username: 3+ characters, letters, digits, dot or dash'));
+    }
+    if (form.full_name_ar.trim().length < 3) list.push(t('الاسم العربي مطلوب', 'The Arabic name is required'));
+    if (form.full_name_en.trim().length < 3) list.push(t('الاسم الإنجليزي مطلوب', 'The English name is required'));
+    if (!role) list.push(t('اختر الدور', 'Choose the office'));
+    if (form.password.length < 12) list.push(t('كلمة المرور: 12 حرفاً على الأقل', 'Password: at least 12 characters'));
+    else if (!/[A-Z]/.test(form.password) || !/[a-z]/.test(form.password) || !/\d/.test(form.password) || !/[^A-Za-z0-9]/.test(form.password)) {
+      list.push(t('كلمة المرور تحتاج حرفاً كبيراً وصغيراً ورقماً ورمزاً', 'The password needs upper, lower, digit and symbol'));
+    }
+    return list;
+  }, [form, role, t]);
+
+  const canSubmit = problems.length === 0 && !busy && !submitting;
+
+  const submit = async () => {
+    // the guard, not the disabled attribute, is what makes a double submit impossible:
+    // a second click can arrive before React has re-rendered the button
+    if (inFlight.current || problems.length > 0) return;
+    inFlight.current = true;
+    setSubmitting(true);
+    try {
+      await onSubmit({
+        username: form.username.trim(),
+        full_name_ar: form.full_name_ar.trim(),
+        full_name_en: form.full_name_en.trim(),
+        password: form.password,
+        role,
+        reason:
+          form.reason.trim() ||
+          `إنشاء حساب ${form.username.trim()} بدور ${role} من سجل المستخدمين`,
+      });
+    } finally {
+      inFlight.current = false;
+      setSubmitting(false);
+    }
+  };
 
   return (
     <Modal open title={t('إنشاء حساب مستخدم', 'Create account')} onClose={onClose}>
-      <div className="space-y-3">
+      <form
+        className="space-y-3"
+        onSubmit={(event) => {
+          event.preventDefault();
+          void submit();
+        }}
+      >
         <p className="text-[11px] text-[var(--text-muted)]">
           {t(
-            'كل إنشاء حساب يُسجَّل في سلسلة التدقيق بسبب مكتوب. الحساب يبدأ بطلب تغيير كلمة المرور.',
-            'Every account creation is written to the audit chain with a documented reason. The account starts with a forced password change.',
+            'خمسة حقول فقط. يُسجَّل الإنشاء في سلسلة التدقيق بسبب مكتوب، ويبدأ الحساب بطلب تغيير كلمة المرور قبل أي عمل.',
+            'Five fields only. The creation is written to the audit chain with a documented reason, and the account starts behind a forced password change.',
           )}
         </p>
 
-        <div className="grid gap-3 sm:grid-cols-2">
-          <Field label={t('اسم المستخدم', 'Username')}>
-            <input className="input"
-              value={form.username}
-              onChange={(e) => setForm({ ...form, username: e.target.value })}
-              dir="ltr"
-              autoComplete="off"
-            />
-          </Field>
-          <Field label={t('البريد الإلكتروني', 'E-mail')}>
-            <input className="input"
-              value={form.email}
-              onChange={(e) => setForm({ ...form, email: e.target.value })}
-              dir="ltr"
-              autoComplete="off"
-            />
-          </Field>
-          <Field label={t('الاسم الكامل (عربي)', 'Full name (Arabic)')}>
-            <input className="input" value={form.full_name_ar} onChange={(e) => setForm({ ...form, full_name_ar: e.target.value })} />
-          </Field>
-          <Field label={t('الاسم الكامل (إنجليزي)', 'Full name (English)')}>
-            <input className="input"
-              value={form.full_name_en}
-              onChange={(e) => setForm({ ...form, full_name_en: e.target.value })}
-              dir="ltr"
-            />
-          </Field>
-        </div>
+        <Field label={t('اسم المستخدم', 'Username')}>
+          <input
+            className="input"
+            value={form.username}
+            onChange={(e) => setForm({ ...form, username: e.target.value })}
+            dir="ltr"
+            autoComplete="off"
+            name="username"
+            required
+          />
+        </Field>
 
         <Field
           label={t('كلمة المرور المؤقتة', 'Temporary password')}
-          hint={t(
-            '12 حرفاً على الأقل، مع حرف كبير وصغير ورقم ورمز',
-            'At least 12 characters with upper, lower, digit and symbol',
-          )}
+          hint={t('12 حرفاً على الأقل، مع حرف كبير وصغير ورقم ورمز', 'At least 12 characters with upper, lower, digit and symbol')}
         >
-          <input className="input"
+          <input
+            className="input"
             type="password"
             value={form.password}
             onChange={(e) => setForm({ ...form, password: e.target.value })}
             dir="ltr"
             autoComplete="new-password"
+            name="password"
+            required
           />
         </Field>
 
         <Field
-          label={t('الأدوار', 'Roles')}
-          hint={t(
-            'الأدوار المعطاة لا يمكن منحها إلا إذا كنت تحمل صلاحياتها. أدوار الاعتماد محجوبة عن مسؤول الحسابات لحماية فصل المهام.',
-            'You can only grant roles whose permissions you hold. Approval roles are blocked for account administrators to protect separation of duties.',
-          )}
+          label={t('الدور', 'Office')}
+          hint={t('دور واحد لكل شخص — الصلاحيات تأتي من الدور', 'One office per person — permissions come from it')}
         >
-          <RoleChecklist
-            roles={roles}
-            selected={selected}
-            onToggle={(code) => toggle(code)}
-            disabledHint={t('غير قابل للإسناد من حسابك', 'Not assignable from your account')}
-            lang={lang}
-          />
+          <select
+            className="input"
+            value={role}
+            onChange={(e) => setRole(e.target.value)}
+            name="role"
+            required
+          >
+            {selectable.map((option) => (
+              <option key={option.code} value={option.code}>
+                {lang === 'ar' ? option.name_ar : option.name_en} — {option.code}
+              </option>
+            ))}
+          </select>
         </Field>
 
-        <Field label={t('سبب الإنشاء (يُسجَّل في التدقيق)', 'Reason (written to the audit trail)')}>
-          <textarea className="textarea"
-            rows={2}
+        <div className="grid gap-3 sm:grid-cols-2">
+          <Field label={t('الاسم الكامل (عربي)', 'Full name (Arabic)')}>
+            <input
+              className="input"
+              value={form.full_name_ar}
+              onChange={(e) => setForm({ ...form, full_name_ar: e.target.value })}
+              name="full_name_ar"
+              required
+            />
+          </Field>
+          <Field label={t('الاسم الكامل (إنجليزي)', 'Full name (English)')}>
+            <input
+              className="input"
+              value={form.full_name_en}
+              onChange={(e) => setForm({ ...form, full_name_en: e.target.value })}
+              dir="ltr"
+              name="full_name_en"
+              required
+            />
+          </Field>
+        </div>
+
+        <Field
+          label={t('سبب الإنشاء (اختياري — يُكتب تلقائياً إن تُرك فارغاً)', 'Reason (optional — composed for you if left blank)')}
+        >
+          <input
+            className="input"
             value={form.reason}
             onChange={(e) => setForm({ ...form, reason: e.target.value })}
             placeholder={t('مثال: تعيين محلل جديد في قسم الفيزياء', 'e.g. onboarding a new analyst in the physics lab')}
+            name="reason"
           />
         </Field>
 
+        {problems.length > 0 && (form.username || form.password) && (
+          <ul className="space-y-1 rounded-lg p-3 text-[11px]" style={{ background: 'rgba(180,35,24,.08)', color: 'var(--fail)' }}>
+            {problems.map((problem) => (
+              <li key={problem}>• {problem}</li>
+            ))}
+          </ul>
+        )}
+
         <div className="flex justify-end gap-2">
-          <button className="btn btn-ghost" onClick={onClose}>
+          <button type="button" className="btn btn-ghost" onClick={onClose} disabled={submitting}>
             {t('إلغاء', 'Cancel')}
           </button>
-          <button
-            className="btn btn-primary"
-            disabled={busy || selected.length === 0 || form.reason.trim().length < 8}
-            onClick={() =>
-              onSubmit({
-                username: form.username.trim(),
-                email: form.email.trim(),
-                full_name_ar: form.full_name_ar.trim(),
-                full_name_en: form.full_name_en.trim(),
-                password: form.password,
-                roles: selected,
-                reason: form.reason.trim(),
-              })
-            }
-          >
-            {t('إنشاء', 'Create')}
+          <button type="submit" className="btn btn-primary" disabled={!canSubmit}>
+            {submitting ? t('جارٍ الإنشاء…', 'Creating…') : t('إنشاء', 'Create')}
           </button>
         </div>
-      </div>
+      </form>
     </Modal>
   );
 }
@@ -468,7 +591,10 @@ function ManageUserDialog({
 
         <Field
           label={t('الأدوار', 'Roles')}
-          hint={t('لا يمكنك تعديل أدوارك أنت، ولا منح دور أعلى من رتبتك.', 'You cannot edit your own roles, nor grant a role above your rank.')}
+          hint={t(
+            'لا تعدّل أدوارك أنت. من يحمل authority.grant (المدير الأعلى ومسؤول النظام) يمنح أي دور؛ وغيره لا يمنح إلا ما يملكه. وفصل المهام يبقى على مستوى التشغيل.',
+            'You cannot edit your own roles. An office holding authority.grant (the super administrator and the system administrator) may grant any role; everyone else only what they hold. Segregation of duties still holds at run level.',
+          )}
         >
           <RoleChecklist
             roles={roles}
@@ -476,7 +602,7 @@ function ManageUserDialog({
             onToggle={(code) =>
               setSelected((prev) => (prev.includes(code) ? prev.filter((c) => c !== code) : [...prev, code]))
             }
-            disabledHint={t('غير قابل للإسناد من حسابك', 'Not assignable from your account')}
+            disabledHint={t('غير قابل للإسناد من حسابك — الرتبة أو التوقيع يفوق ما تملكه', 'Not assignable from your account — its rank or signature is beyond what you hold')}
             lang={lang}
           />
         </Field>
@@ -581,8 +707,9 @@ function ManageUserDialog({
  * form has to make "more than one role" the obvious, visible choice — chips read as a
  * single-choice filter to most operators. Each checkbox carries the role's permissions in
  * its tooltip so the person granting it can see what is being granted, and a role the
- * server will refuse (above your rank, or an approval role while you administer accounts)
- * is disabled rather than hidden: hiding it invites the belief that the role does not exist.
+ * server will refuse (an office without ``authority.grant`` handing out a rank above its own,
+ * or a signature it does not hold) is disabled rather than hidden: hiding it invites the
+ * belief that the role does not exist.
  */
 function RoleChecklist({
   roles,
@@ -636,5 +763,98 @@ function RoleChecklist({
         );
       })}
     </div>
+  );
+}
+
+// ─────────────────────────── switch session ───────────────────────────────── //
+
+/**
+ * Re-authenticate as another account.
+ *
+ * The password belongs to the *target* — this is not a way to bypass it, it is a way to stop
+ * sharing it. The server refuses a target that carries an approval signature or that is
+ * disabled, records ``SIGN_IN_ON_BEHALF`` with both people named, and the resulting session
+ * carries the target's permissions and nothing else.
+ */
+function SignInAsDialog({
+  target,
+  onClose,
+  onSwitched,
+}: {
+  target: ServerManagedUser;
+  onClose: () => void;
+  onSwitched: () => Promise<void> | void;
+}) {
+  const { t, notify, lang } = useApp();
+  const [password, setPassword] = useState('');
+  const [reason, setReason] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const submit = async () => {
+    if (busy) return;
+    setError(null);
+    if (reason.trim().length < 8) {
+      setError(t('اكتب سبب الانتقال (8 أحرف على الأقل).', 'Write why (8 characters or more).'));
+      return;
+    }
+    setBusy(true);
+    try {
+      await api.signInAs({
+        username: target.username,
+        password,
+        reason: reason.trim(),
+      });
+      await onSwitched();
+    } catch (cause) {
+      setError(cause instanceof ApiError ? cause.text(lang) : String(cause));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Modal
+      open
+      title={`${t('الدخول بحساب', 'Sign in as')} — ${target.username}`}
+      onClose={onClose}
+      footer={
+        <>
+          <button className="btn btn-ghost" onClick={onClose} disabled={busy}>
+            {t('إلغاء', 'Cancel')}
+          </button>
+          <button className="btn btn-primary" onClick={() => void submit()} disabled={busy || !password}>
+            <LogIn size={15} /> {busy ? t('جارٍ الانتقال…', 'Switching…') : t('انتقل إلى هذا الحساب', 'Switch to this account')}
+          </button>
+        </>
+      }
+    >
+      <div className="space-y-2.5">
+        <p className="rounded-lg px-3 py-2 text-[11px]" style={{ background: 'var(--brand-soft)', color: 'var(--brand)' }}>
+          {t(
+            'هذا ليس تصعيداً للصلاحيات: الجلسة الجديدة تحمل صلاحيات الحساب الهدف وحده، ويُسجَّل دخولك بالنيابة في سجل التدقيق.',
+            'This is not a privilege escalation: the new session carries the target’s permissions only, and the switch is written to the audit trail.',
+          )}
+        </p>
+        <Field label={t('كلمة مرور ذلك الحساب', 'That account’s password')}>
+          <input
+            className="input"
+            type="password"
+            value={password}
+            onChange={(event) => setPassword(event.target.value)}
+            dir="ltr"
+            autoComplete="current-password"
+          />
+        </Field>
+        <Field label={t('سبب الانتقال (سجل التدقيق)', 'Why (audit trail)')}>
+          <input className="input" value={reason} onChange={(event) => setReason(event.target.value)} />
+        </Field>
+        {error && (
+          <p className="flex items-start gap-2 text-[11.5px]" style={{ color: 'var(--fail)' }}>
+            <ShieldAlert size={13} className="mt-0.5 shrink-0" /> {error}
+          </p>
+        )}
+      </div>
+    </Modal>
   );
 }

@@ -163,7 +163,6 @@ export interface ServerUser {
   department_id: string | null;
   department_code?: string | null;
   must_change_password?: boolean;
-  mfa_enrolment_required?: boolean;
 }
 
 export interface ServerInstrument {
@@ -551,6 +550,51 @@ export interface ServerRoleOption {
   assignable: boolean;
 }
 
+/** One permission the server enforces, as the matrix screen lists it. */
+export interface ServerPermission {
+  code: string;
+  name_ar: string;
+  name_en: string;
+  group: string;
+  is_signature: boolean;
+}
+
+/** One role with the permissions it actually carries. */
+export interface ServerRoleMatrix {
+  code: string;
+  name_ar: string;
+  name_en: string;
+  rank: number;
+  /** what requests actually get today: the code baseline plus what was granted */
+  permissions: string[];
+  /** the floor the deployed policy requires; it cannot be withdrawn from a screen */
+  baseline: string[];
+  /** granted from the matrix on top of the baseline */
+  granted: string[];
+}
+
+export interface ServerPermissionMatrix {
+  permissions: ServerPermission[];
+  roles: ServerRoleMatrix[];
+}
+
+/** One account and the permissions its roles give it. */
+export interface ServerPersonPermissions {
+  id: string;
+  username: string;
+  full_name_ar: string;
+  full_name_en: string;
+  department_id: string | null;
+  roles: string[];
+  is_active: boolean;
+  /** what a request from this account gets today — empty for a disabled account */
+  permissions: string[];
+  /** the same list regardless of whether the account is enabled */
+  roles_only: string[];
+  /** the ones added from the matrix on top of the deployed policy */
+  granted: string[];
+}
+
 export interface ServerTestStatus {
   test_code: string;
   name_ar: string;
@@ -634,39 +678,17 @@ export interface ServerManualEntry {
 
 export const api = {
   // auth
-  login: (username: string, password: string, totpCode?: string) =>
+  /**
+   * Password sign-in — one factor, as release 2.5.0 requires.
+   *
+   * The second factor (and its enrol / activate / disable / recovery routes) was removed
+   * from the product with this release: the server no longer has those endpoints, so a
+   * client that still offers them would only produce 404s under a login form.
+   */
+  login: (username: string, password: string) =>
     request<{ access_token: string; user: ServerUser }>('/auth/login', {
       method: 'POST',
-      body: JSON.stringify({ username, password, totp_code: totpCode ?? null }),
-    }),
-
-  // second factor (21 CFR Part 11.200(a)(1)(i))
-  mfaStatus: () =>
-    request<{
-      enabled: boolean;
-      enrolled_at: string | null;
-      recovery_codes_remaining: number;
-      pending_enrolment: boolean;
-    }>('/auth/mfa'),
-  mfaEnrol: () =>
-    request<{ secret: string; otpauth_uri: string; digits: number; period_seconds: number }>(
-      '/auth/mfa/enrol',
-      { method: 'POST' },
-    ),
-  mfaActivate: (code: string) =>
-    request<{ enabled: boolean; recovery_codes: string[] }>('/auth/mfa/activate', {
-      method: 'POST',
-      body: JSON.stringify({ code }),
-    }),
-  mfaDisable: (password: string, code: string) =>
-    request<{ enabled: boolean }>('/auth/mfa/disable', {
-      method: 'POST',
-      body: JSON.stringify({ password, code }),
-    }),
-  mfaRecovery: (username: string, password: string, code: string) =>
-    request<{ recovered: boolean; re_enrol_required: boolean }>('/auth/mfa/recovery', {
-      method: 'POST',
-      body: JSON.stringify({ username, password, code }),
+      body: JSON.stringify({ username, password }),
     }),
   logout: () => request<{ logged_out: boolean }>('/auth/logout', { method: 'POST' }),
   me: () => request<ServerUser>('/auth/me'),
@@ -727,6 +749,24 @@ export const api = {
   referenceStandards: () => request<ServerReferenceStandard[]>('/reference-standards'),
   departments: () =>
     request<Array<{ id: string; code: string; name_ar: string; name_en: string }>>('/departments'),
+
+  /**
+   * Publish an approved certificate to another department (release 2.5.0).
+   *
+   * The server gates it exactly as the official PDF is gated — locked, approved, fingerprint
+   * recorded — and additionally requires `calibration.approve`, so only the office that
+   * signed the certificate can publish it. The recipient list is the department catalogue, so
+   * a target the laboratory switches on later needs no client change.
+   */
+  certificateShares: (runId: string) =>
+    request<
+      Array<{ id: string; department_id: string; department_code: string; shared_at: string | null; note?: string | null }>
+    >(`/runs/${runId}/certificate/shares`),
+  shareCertificate: (runId: string, body: { department_id: string; note?: string }) =>
+    request<{ id: string; run_id: string; department_id: string; department_code: string; shared_at: string | null }>(
+      `/runs/${runId}/certificate/share`,
+      { method: 'POST', body: JSON.stringify(body) },
+    ),
   protocols: () =>
     request<Array<{ id: string; protocol_code: string; version: string; status: string }>>('/protocols'),
   protocolDetail: (code: string) =>
@@ -943,16 +983,46 @@ export const api = {
   },
   roleOptions: () => request<ServerRoleOption[]>('/users/roles'),
   /**
+   * Re-authenticate as another account to reach a screen only it can reach. The caller
+   * supplies the *target's* password and code; the actor is recorded in the audit chain.
+   */
+  signInAs: (body: {
+    username: string;
+    password: string;
+    reason: string;
+  }) => request<{ on_behalf_of: { actor: string; reason: string }; user: { username: string } }>(
+    '/auth/sign-in-as',
+    { method: 'POST', body: JSON.stringify(body) },
+  ),
+  /** The whole role → permission matrix, and the catalogue of permissions. */
+  permissionMatrix: () => request<ServerPermissionMatrix>('/users/permissions'),
+  /** every account with the permissions its roles give it; a disabled account reaches none */
+  permissionPeople: () => request<ServerPersonPermissions[]>('/users/permissions/people'),
+  /**
+   * Replace one role's permission list. The reason is mandatory and lands in the audit
+   * chain: a permission is a control, not a preference.
+   */
+  setRolePermissions: (roleCode: string, permissions: string[], reason: string) =>
+    request<{ code: string; permissions: string[]; added: string[]; removed: string[] }>(
+      `/users/roles/${encodeURIComponent(roleCode)}/permissions`,
+      { method: 'PUT', body: JSON.stringify({ permissions, reason }) },
+    ),
+  /**
    * Creating an identity is a GxP event, so the reason travels as a query
    * parameter and is stored in the audit chain verbatim.
+   *
+   * Release 2.5.0: the modal collects exactly five fields — username, password, the single
+   * office, and the two full names. The address is derived by the server from the username
+   * (the laboratory has no mail domain per department) and the department is inherited from
+   * the account creating the user, so neither is a field a person has to fill or can get
+   * wrong. ``reason`` is still sent, because the audit trail needs a sentence from the actor.
    */
   createUser: (body: {
     username: string;
-    email: string;
+    role: string;
     full_name_ar: string;
     full_name_en: string;
     password: string;
-    roles: string[];
     department_id?: string | null;
     reason: string;
   }) => {
@@ -1173,7 +1243,7 @@ export function toReferenceStandard(row: ServerReferenceStandard) {
 }
 
 export function toUserAccount(row: ServerUser, departmentCode = '—'): UserAccount {
-  const role = (row.roles[0] ?? 'VIEWER') as UserAccount['role'];
+  const role = (row.roles[0] ?? 'ANALYSIS') as UserAccount['role'];
   return {
     id: row.id,
     username: row.username,
@@ -1183,6 +1253,7 @@ export function toUserAccount(row: ServerUser, departmentCode = '—'): UserAcco
     departmentCode: row.department_code ?? departmentCode,
     isActive: true,
     lastLoginAt: null,
+    mustChangePassword: row.must_change_password ?? false,
   };
 }
 

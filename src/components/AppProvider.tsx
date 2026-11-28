@@ -26,7 +26,7 @@ interface AppCtx {
   session: ServerUser | null;
   permissions: string[];
   can: (permission: string) => boolean;
-  signIn: (username: string, password: string, totpCode?: string) => Promise<UserAccount>;
+  signIn: (username: string, password: string) => Promise<UserAccount>;
   signOut: () => Promise<void>;
   authError: string | null;
   working: boolean;
@@ -128,11 +128,11 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   // ── authentication (server-authoritative) ─────────────────────────────────
   const signIn = useCallback(
-    async (username: string, password: string, totpCode?: string): Promise<UserAccount> => {
+    async (username: string, password: string): Promise<UserAccount> => {
       setAuthError(null);
       setWorking(true);
       try {
-        const result = await api.login(username, password, totpCode);
+        const result = await api.login(username, password);
         setSession(result.user);
         const account = toUserAccount(result.user);
         await db().settings.put({
@@ -140,8 +140,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
           value: result.user.username,
           updatedAt: new Date().toISOString(),
         });
-        // mirror identity locally for offline display only
-        await db().users.put(account);
+        // The session itself is the only local copy of an identity: the account register
+        // lives in PostgreSQL, and mirroring it into IndexedDB was the duplicate that
+        // drifted and crashed the Control Center (see `core/db/database.ts`, version 2).
         return account;
       } catch (error) {
         if (error instanceof ApiError) {

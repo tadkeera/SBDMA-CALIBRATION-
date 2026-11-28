@@ -223,28 +223,40 @@ export interface UserAccount {
   departmentCode: string;
   isActive: boolean;
   lastLoginAt?: string | null;
+  /**
+   * The account still holds the password an administrator issued, so the server admits it
+   * to nothing but `/api/v1/auth/me` and the change-password route. The login screen routes
+   * such a session to `/set-password` and `Shell` renders nothing else.
+   */
+  mustChangePassword?: boolean;
 }
 
-export const ROLES = [
-  'SUPER_ADMIN',
-  'SYSTEM_ADMIN',
-  'ANALYST',
-  'SUPERVISOR',
-  'QA_APPROVER',
-  'ENGINEERING_SERVICE',
-  'VIEWER',
-] as const;
+/**
+ * The three offices of release 2.5.0 — and only these three.
+ *
+ * The seven-role table this replaces (SUPER_ADMIN, SYSTEM_ADMIN, ANALYST, SUPERVISOR,
+ * QA_APPROVER, ENGINEERING_SERVICE, VIEWER) described a world the server no longer has.
+ * Keeping the old codes here was how a screen could offer an office the API would refuse,
+ * so the list is now the server's list, in the server's spelling.
+ *
+ * The permission lists below are a *mirror* used for offline rendering and for the type
+ * system. They are never the authority: every route asks the server, and the server answers
+ * from `backend/app/core/rbac.py`.
+ */
+export const ROLES = ['ANALYSIS', 'CALIBRATION_MANAGER', 'ADMIN'] as const;
 export type RoleCode = (typeof ROLES)[number];
 
 export const ROLE_LABELS: Record<RoleCode, { ar: string; en: string }> = {
-  SUPER_ADMIN: { ar: 'مدير النظام الأعلى', en: 'Super Admin' },
-  SYSTEM_ADMIN: { ar: 'مسؤول النظام', en: 'System Admin' },
-  ANALYST: { ar: 'محلل مختبر', en: 'Analyst' },
-  SUPERVISOR: { ar: 'مشرف المختبر', en: 'Supervisor' },
-  QA_APPROVER: { ar: 'معتمد ضمان الجودة', en: 'QA Approver' },
-  ENGINEERING_SERVICE: { ar: 'هندسة وصيانة', en: 'Engineering & Service' },
-  VIEWER: { ar: 'مستخدم استعراض', en: 'Viewer' },
+  ANALYSIS: { ar: 'التحليل', en: 'Analysis' },
+  CALIBRATION_MANAGER: { ar: 'مدير المعايرة', en: 'Calibration Manager' },
+  ADMIN: { ar: 'مسؤول النظام', en: 'Administrator' },
 };
+
+/** The office that owns a screen, by the permission it needs rather than by a role name. */
+export function homeFor(role: RoleCode | string | undefined): string {
+  if (role === 'CALIBRATION_MANAGER') return '/qa';
+  return '/';
+}
 
 export const PERMISSIONS = [
   'instruments.view',
@@ -266,63 +278,41 @@ export const PERMISSIONS = [
   'deviations.raise',
   'deviations.investigate',
   'deviations.close',
-  // granting an approval signature to another account (the administrator's "QA APPROVED"
-  // authority). Separate from users.manage on purpose — see app/core/rbac.py.
   'authority.grant',
   'tests.manage_status',
 ] as const;
 export type Permission = (typeof PERMISSIONS)[number];
 
 export const ROLE_PERMISSIONS: Record<RoleCode, Permission[]> = {
-  SUPER_ADMIN: [...PERMISSIONS],
-  SYSTEM_ADMIN: [
+  // the bench: view the register, enter readings, calculate, save, export its own record
+  ANALYSIS: [
     'instruments.view',
-    'instruments.create',
+    'calibration.run',
+    'reports.export',
+    'attachments.manage',
+    'deviations.raise',
+  ],
+  // the manager: reviews and approves, manages limits and the test register, closes deviations
+  CALIBRATION_MANAGER: [
+    'instruments.view',
     'instruments.update',
-    'instruments.delete',
+    'calibration.run',
+    'calibration.review',
+    'calibration.approve',
     'limits.manage',
+    'limits.approve',
     'formulas.manage',
     'tests.manage_status',
     'reports.export',
     'audit.view',
-    'settings.manage',
-    'users.manage',
     'maintenance.manage',
     'attachments.manage',
-    // the approval office reads results and handles deviations; the administrator that
-    // may appoint an approver must hold the same, or it could not confer them (2.4.0)
-    'calibration.review',
-    'deviations.raise',
-    'deviations.investigate',
-    'deviations.close',
-    // 2.4.0: an administrator may award the QA signature. It still holds no signature of
-    // its own — it cannot approve a run — and nobody signs a run they executed.
-    'authority.grant',
-  ],
-  ANALYST: ['instruments.view', 'calibration.run', 'reports.export', 'deviations.raise'],
-  SUPERVISOR: ['instruments.view', 'calibration.run', 'calibration.review', 'reports.export'],
-  QA_APPROVER: [
-    'instruments.view',
-    'calibration.review',
-    'calibration.approve',
-    // QA may appoint a second approver: the office that owns the signature decides who
-    // else may hold it, which is how a one-person QA unit survives an absence.
-    'authority.grant',
-    'limits.approve',
-    'limits.manage',
-    'reports.export',
-    'audit.view',
     'deviations.raise',
     'deviations.investigate',
     'deviations.close',
   ],
-  ENGINEERING_SERVICE: [
-    'instruments.view',
-    'maintenance.manage',
-    'reports.export',
-    'deviations.raise',
-  ],
-  VIEWER: ['instruments.view'],
+  // the administrator: unrestricted, and still unable to approve its own run
+  ADMIN: [...PERMISSIONS],
 };
 
 export const DEPARTMENTS = [

@@ -10,8 +10,7 @@
 import { expect, type Browser, type Page } from '@playwright/test';
 
 import { ACCOUNTS, type AccountKey } from './accounts';
-import { readState, storageStatePath, writeState } from './state';
-import { Totp } from './totp';
+import { storageStatePath } from './state';
 
 /**
  * Console noise that is a legitimate part of the app's behaviour: the 401 an
@@ -66,9 +65,10 @@ export function bilingual(ar: string, en: string): RegExp {
 /**
  * Sign in through the login form, exactly as a person does.
  *
- * Accounts whose role mandates a second factor get a fresh code; the counter is
- * written back to the shared state so a later sign-in in the same run cannot replay
- * a spent code (the server rejects replays by design).
+ * One field and one button: release 2.5.0 removed the second factor, so there is no code
+ * field to wait for and no enrolment screen to fall into. What the suite still guards is
+ * the *other* gate — a new account must replace its password before anything else — and a
+ * spec that lands on `/set-password` should fail loudly rather than hang.
  */
 export async function signInAs(page: Page, key: AccountKey): Promise<void> {
   const account = ACCOUNTS[key];
@@ -78,39 +78,14 @@ export async function signInAs(page: Page, key: AccountKey): Promise<void> {
   await page.fill('#password', account.password);
   await page.getByRole('button', { name: bilingual('دخول', 'Sign in') }).click();
 
-  const totpField = page.locator('#totp');
-  const enrolment = page.locator('input[placeholder="000000"]');
+  await page.waitForURL((url) => !url.pathname.startsWith('/login'), { timeout: 30_000 });
 
-  // The password step can end in three ways: signed in, a code is demanded, or the
-  // account still has to enrol. The suite only ever sees the first two.
-  await Promise.race([
-    page.waitForURL((url) => !url.pathname.startsWith('/login'), { timeout: 30_000 }),
-    totpField.waitFor({ state: 'visible', timeout: 30_000 }),
-    enrolment.waitFor({ state: 'visible', timeout: 30_000 }),
-  ]).catch(() => undefined);
-
-  if (await totpField.isVisible().catch(() => false)) {
-    const state = readState();
-    const stored = state.mfa[key];
-    if (!stored) {
-      throw new Error(`${account.username} demands a code but global setup stored no secret`);
-    }
-    const totp = new Totp(stored);
-    const { code, counter } = totp.reserve();
-    await page.fill('#totp', code);
-    await page.getByRole('button', { name: bilingual('دخول', 'Sign in') }).click();
-    await page.waitForURL((url) => !url.pathname.startsWith('/login'), { timeout: 30_000 });
-    totp.commit(counter);
-    state.mfa[key] = totp.state;
-    writeState(state);
-  }
-
-  if (await enrolment.isVisible().catch(() => false)) {
+  if (new URL(page.url()).pathname.startsWith('/set-password')) {
     throw new Error(
-      `${account.username} was routed to enrolment — global setup should have enrolled it first`,
+      `${account.username} is still behind the forced password change — the E2E database ` +
+        'was not prepared. Run `npm run e2e:prepare`.',
     );
   }
-
   await expect(page).not.toHaveURL(/\/login/);
 }
 

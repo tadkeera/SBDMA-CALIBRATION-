@@ -20,10 +20,17 @@ const ROOT = __dirname;
 const BASE_URL = process.env.E2E_BASE_URL ?? 'http://127.0.0.1:3000';
 const API_ORIGIN = process.env.E2E_API_ORIGIN ?? 'http://127.0.0.1:8000';
 
-/** Prefer the repository virtualenv; fall back to whatever `python` resolves to. */
-const PYTHON = existsSync(join(ROOT, '.venv', 'bin', 'python'))
-  ? join(ROOT, '.venv', 'bin', 'python')
-  : 'python';
+/**
+ * Prefer a virtualenv; fall back to whatever `python` resolves to.
+ *
+ * The backend's environment has lived in two places (`backend/.venv` and the repository
+ * root), and a config that only knew about one of them started the API with a system
+ * interpreter that has no FastAPI — a failure that looks like "the server never came up"
+ * rather than "the wrong Python". Both candidates are tried.
+ */
+const PYTHON = [join(ROOT, 'backend', '.venv', 'bin', 'python'), join(ROOT, '.venv', 'bin', 'python')].find(
+  (candidate) => existsSync(candidate),
+) ?? 'python';
 
 /**
  * Environment for the API under test.
@@ -58,12 +65,13 @@ export default defineConfig({
   // A calibration run filled in by hand, three signatures and a PDF export take time.
   timeout: 180_000,
   expect: { timeout: 20_000 },
-  // The lifecycle spec is a serial story; one worker keeps the story, and the
-  // single-use TOTP counters, unambiguous.
+  // The lifecycle spec is a serial story — one worker keeps the story in order, and keeps
+  // two specs from racing for the same instrument register.
   fullyParallel: false,
   workers: 1,
-  // Retries would repeat a sign-in whose code was already spent, so a flake here is
-  // a real failure worth seeing rather than something to paper over.
+  // A flake here is a real failure worth seeing rather than something to paper over: the
+  // suite drives one laboratory's workflow, and a retry would hide exactly the ordering bug
+  // it exists to catch.
   retries: 0,
   forbidOnly: !!process.env.CI,
   reporter: process.env.CI

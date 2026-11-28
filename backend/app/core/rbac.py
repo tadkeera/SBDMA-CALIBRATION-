@@ -49,111 +49,88 @@ PERMISSIONS: Final[tuple[str, ...]] = (
     "authority.grant",
 )
 
-#: Permissions that constitute an electronic signature on a measurement. Granting any of
-#: them to another account is itself an audited governance decision, and is checked
-#: against ``authority.grant`` (the requester) and ``assert_can_grant`` (where the
-#: requester legitimately holds it — QA may appoint a second QA officer).
-SIGNOFF_PERMISSIONS: frozenset[str] = frozenset(
-    {"calibration.approve", "limits.approve", "authority.grant"}
-)
+#: Permissions that constitute an electronic signature on a measurement. The certificate
+#: carries the two offices that make it: the analyst who entered the readings and the
+#: calibration manager who approved them.
+SIGNOFF_PERMISSIONS: frozenset[str] = frozenset({"calibration.approve", "limits.approve"})
 
-#: Roles whose responsibility is *approval or administration*, not measurement. A member
-#: of these roles is not counted as an operator of the laboratory, and the per-unit
-#: laboratory screen is hidden from them: QA reads results for approval on the approval
-#: screen, it does not enter readings on the bench.
-OPERATOR_ROLES: frozenset[str] = frozenset({"ANALYST", "SUPERVISOR"})
+#: Roles whose responsibility is *approval or administration*, not measurement. A member of
+#: these roles is not counted as an operator of the laboratory on the bench screens.
+OPERATOR_ROLES: frozenset[str] = frozenset({"ANALYSIS"})
 
+#: ── The three offices (release 2.5.0) ────────────────────────────────────────────────
+#:
+#: The laboratory replaced seven roles with three, and this table is the whole policy. The
+#: permission vocabulary underneath is unchanged on purpose: every enforcer call already
+#: names a capability (``calibration.run``, ``users.manage`` …), so the rebuild is a change
+#: of *who* holds what, made in one place, rather than a rewrite of the enforcers.
+#:
+#:   ANALYSIS            enters readings, runs the calculation and saves a calibration. It
+#:                       reads every instrument and every test, and it signs nothing: no
+#:                       approval, no official certificate, no user administration.
+#:   CALIBRATION_MANAGER reviews and approves what ANALYSIS saved. It is the office that
+#:                       receives the approval notification, and only after it approves does
+#:                       the full (non-draft) certificate become downloadable and the
+#:                       "share with other departments" action appear.
+#:   ADMIN               unrestricted. It holds every permission, including the two
+#:                       signatures, which is what "full access" means — but it is still
+#:                       bound by segregation of duties on a run: the same person cannot be
+#:                       analyst, reviewer and approver of one calibration.
 ROLE_PERMISSIONS: Final[dict[str, tuple[str, ...]]] = {
-    "SUPER_ADMIN": PERMISSIONS,
-    "SYSTEM_ADMIN": (
+    "ADMIN": PERMISSIONS,
+    "CALIBRATION_MANAGER": (
+        # reads everything, decides on what the bench submits
         "instruments.view",
-        "instruments.create",
         "instruments.update",
-        "instruments.delete",
+        "calibration.run",
+        "calibration.review",
+        "calibration.approve",
+        "limits.approve",
         "limits.manage",
         "formulas.manage",
         "tests.manage_status",
         "reports.export",
         "audit.view",
-        "settings.manage",
-        "users.manage",
-        "maintenance.manage",
         "attachments.manage",
-        # The approval office reads results, raises deviations against what it found and
-        # investigates them. An administrator that may appoint an approver must hold the
-        # same, or the appointment it is trusted to make would require permissions its own
-        # role cannot confer. None of these is a signature: reading a result, raising a
-        # deviation and investigating it are what quality staff do before they decide.
-        # ``audit.view`` is already held by this role.
-        "calibration.review",
+        "maintenance.manage",
         "deviations.raise",
         "deviations.investigate",
         "deviations.close",
-        # Release 2.4.0: the laboratory's rule is that an administrator may give the QA
-        # signature to a second officer, so this office holds the grant. It still holds no
-        # signature of its own (no calibration.approve / limits.approve), and it can never
-        # sign a run: approval authority is a run-level fact about a person, not a role.
-        "authority.grant",
     ),
-    "ANALYST": (
+    "ANALYSIS": (
+        # the bench: read, measure, save. Nothing that signs.
         "instruments.view",
         "calibration.run",
         "reports.export",
         "attachments.manage",
         "deviations.raise",
     ),
-    "SUPERVISOR": (
-        "instruments.view",
-        "calibration.run",
-        "calibration.review",
-        "reports.export",
-    ),
-    "QA_APPROVER": (
-        "instruments.view",
-        "calibration.review",
-        "calibration.approve",
-        # QA is the office that can appoint a second approver: that is how a laboratory
-        # with one QA manager survives an absence without the administrator minting
-        # signatures it does not hold.
-        "authority.grant",
-        "limits.approve",
-        "limits.manage",
-        "reports.export",
-        "audit.view",
-        "deviations.raise",
-        "deviations.investigate",
-        "deviations.close",
-    ),
-    "ENGINEERING_SERVICE": (
-        "instruments.view",
-        "maintenance.manage",
-        "reports.export",
-        "attachments.manage",
-        # a maintenance-induced failure is raised by whoever fixes the instrument
-        "deviations.raise",
-    ),
-    "VIEWER": ("instruments.view",),
 }
 
-SUPERVISOR_ROLES: Final[frozenset[str]] = frozenset({"SUPER_ADMIN", "QA_APPROVER", "SYSTEM_ADMIN"})
-#: Ranks are about *authority over people*, and the two administrative offices share the
-#: top of it. Release 2.4.0 changed the rule that a super administrator is the only office
-#: able to award an electronic signature: a system administrator that the laboratory has
-#: trusted with accounts and equipment may also award approval authority. What still keeps
-#: this safe is not the rank but two sharper rules — nobody may grant a permission they do
-#: not hold themselves (``assert_can_grant``), and nobody may sign a run they executed
-#: (segregation of duties, enforced at the run level and in the database). The approver
-#: therefore sits below both administrative offices: QA signs measurements, it does not
-#: administer accounts.
-ROLE_RANK: Final[dict[str, int]] = {
-    "VIEWER": 0,
-    "ENGINEERING_SERVICE": 1,
-    "ANALYST": 2,
-    "SUPERVISOR": 3,
-    "QA_APPROVER": 4,
-    "SYSTEM_ADMIN": 5,
-    "SUPER_ADMIN": 6,
-}
+#: Roles that read across departments. Both of the non-bench offices do; the bench does not.
+SUPERVISOR_ROLES: Final[frozenset[str]] = frozenset({"ADMIN", "CALIBRATION_MANAGER"})
+
+#: Rank orders the lists on screen and decides which office outranks which. It is not a veto
+#: on appointments: ``users.manage`` is the authority to appoint, and the three offices are
+#: a closed set, so there is nothing above the actor to hand out.
+ROLE_RANK: Final[dict[str, int]] = {"ANALYSIS": 0, "CALIBRATION_MANAGER": 1, "ADMIN": 2}
+
+#: Retired offices. Kept only so that a legacy account (an account that existed before
+#: 2.5.0 and was archived rather than deleted) resolves to *no permission at all* instead of
+#: falling through to a default. A retired role can never be assigned again: the seeder
+#: removes these rows and ``users.manage`` only offers ``ROLE_PERMISSIONS``.
+RETIRED_ROLES: Final[frozenset[str]] = frozenset(
+    {
+        "VIEWER",
+        "ENGINEERING_SERVICE",
+        "ANALYST",
+        "SUPERVISOR",
+        "QA_APPROVER",
+        "SYSTEM_ADMIN",
+        "SUPER_ADMIN",
+        "LEGACY",
+    }
+)
 
 
 @dataclass(slots=True)

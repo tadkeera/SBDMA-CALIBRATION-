@@ -11,8 +11,11 @@ What is proven here, in the order the delivery note states it:
    the name, the timestamp and a signature line — "Pending Review"/"Pending QA Approval"
    when they have not signed. A draft of the same document can be produced for a run that is
    not yet approved, and it is marked DRAFT on every page.
-4. The second-tier role is called SUPERVISOR end to end, the three workflow tiers are
-   enforced on the server, and a user may carry more than one role.
+4. The workflow tiers are enforced on the server. (2.3.0 called the middle tier SUPERVISOR
+   and the top tier QA APPROVER; release 2.5.0 replaced both with the three offices, so the
+   assertions below now name Analysis / Calibration Manager / Admin and the *capabilities*
+   those offices carry. The point of the band — that each tier is a server check and not a
+   hidden button — is unchanged.)
 """
 
 from __future__ import annotations
@@ -21,8 +24,7 @@ from decimal import Decimal
 
 import pytest
 
-from app.core.config import Settings
-from app.core.rbac import ROLE_PERMISSIONS, ROLE_RANK
+from app.core.rbac import RETIRED_ROLES, ROLE_PERMISSIONS, ROLE_RANK
 from app.domain.protocol.blueprint import TESTS
 from app.domain.protocol.flow_rate import (
     READINGS_PER_SET_POINT,
@@ -200,12 +202,42 @@ async def test_calculate_rejects_more_than_ten_readings(client, analyst):
     assert response.status_code == 422
 
 
-async def test_calculate_requires_the_calibration_permission(client, viewer):
-    response = await client.post(
-        "/api/v1/flow-rate/calculate", json={"readings": [[], [], []]}, headers=viewer["hash"]
-    )
+async def test_calculate_requires_the_calibration_permission(client, analyst, viewer):
+    """The endpoint refuses a session that does not carry ``calibration.run``.
+
+    In the seven-role model ``viewer`` was the account without it; 2.5.0 gives the invited
+    viewer office the permission (it is an analysis office), so the refusal is arranged on the
+    capability itself and the positive case is proven beside it.
+    """
+    from app.core.rbac import Principal
+
+    from app.api import deps
+    from app.main import app
+
+    assert "calibration.run" in ROLE_PERMISSIONS["ANALYSIS"]
+    assert "calibration.run" in ROLE_PERMISSIONS["CALIBRATION_MANAGER"]
+
+    stripped = Principal.build(user_id=viewer["user"]["id"], username="viewer", roles=[], department_id=None)
+
+    async def _officeless():
+        return stripped
+
+    app.dependency_overrides[deps.get_principal] = _officeless
+    try:
+        response = await client.post(
+            "/api/v1/flow-rate/calculate", json={"readings": [[], [], []]}
+        )
+    finally:
+        app.dependency_overrides.pop(deps.get_principal, None)
     assert response.status_code == 403
     assert response.json()["errors"][0]["code"] == "PERMISSION_DENIED"
+
+    # the bench reaches it — the page is not privileged, it is *capability*-checked
+    allowed = await client.post(
+        "/api/v1/flow-rate/calculate", json={"readings": [[], [], []]}, headers=analyst["hash"]
+    )
+    assert allowed.status_code in (200, 422), allowed.text
+    assert allowed.status_code != 403
 
 
 async def test_a_flow_rate_run_executes_through_the_generic_engine(client, analyst, instrument_id):
@@ -241,10 +273,11 @@ async def test_certificate_prints_the_approval_state_of_both_tiers(
     assert response.status_code == 200, response.text
     printed = _pdf_text(response.content)
     assert "Approval status and electronic signatures" in printed
-    assert "Lab supervisor" in printed and "QA approver" in printed
-    assert "Approved" in printed
-    # the three signatures are named, so the document shows who reviewed and who approved
-    assert "reviewer.phys" in printed
+    # release 2.5.0: exactly two offices sign, and both are named on the document
+    assert "Analysis (analyst)" in printed
+    assert "Calibration Manager" in printed
+    assert "Approved" in printed, printed[:400]
+    assert "analyst.phys" in printed
     assert "qa.officer" in printed
     assert cert_hash in printed
 
@@ -267,8 +300,7 @@ async def test_provisional_document_shows_pending_review_and_is_watermarked(
     assert response.status_code == 200, response.text
     assert response.content.startswith(b"%PDF-")
     printed = _pdf_text(response.content)
-    assert "Pending Review" in printed
-    assert "Pending QA" in printed
+    assert "Pending Approval" in printed
     assert "DRAFT" in printed
     assert "-draft.pdf" in response.headers["content-disposition"]
 
@@ -320,21 +352,45 @@ async def test_provisional_is_not_offered_for_an_unexecuted_run(client, analyst,
 # ─────────────────────── 4 · the Supervisor role and the three tiers ────────
 
 
-def test_supervisor_replaces_technical_reviewer_everywhere():
-    assert "SUPERVISOR" in ROLE_PERMISSIONS
-    assert "TECHNICAL_REVIEWER" not in ROLE_PERMISSIONS
-    assert ROLE_RANK["SUPERVISOR"] == 3
-    assert "calibration.review" in ROLE_PERMISSIONS["SUPERVISOR"]
-    # a supervisor reviews; it does not approve, and it is not an administrator
-    assert "calibration.approve" not in ROLE_PERMISSIONS["SUPERVISOR"]
-    assert "users.manage" not in ROLE_PERMISSIONS["SUPERVISOR"]
+def test_the_three_offices_replace_the_seven_role_vocabulary():
+    """2.5.0's role model, asserted at the level the release note claims it.
+
+    Three offices, no fourth, and the retired names are gone from the policy table rather
+    than merely unused — a leftover ``QA_APPROVER`` entry would be a role somebody could
+    still be appointed to.
+    """
+    assert set(ROLE_PERMISSIONS) == {"ANALYSIS", "CALIBRATION_MANAGER", "ADMIN"}
+    assert set(ROLE_RANK) == {"ANALYSIS", "CALIBRATION_MANAGER", "ADMIN"}
+    assert ROLE_RANK["ANALYSIS"] < ROLE_RANK["CALIBRATION_MANAGER"] < ROLE_RANK["ADMIN"]
+
+    # the bench enters, calculates and saves; it does not approve, and it runs no settings
+    bench = set(ROLE_PERMISSIONS["ANALYSIS"])
+    assert {"instruments.view", "calibration.run", "reports.export"} <= bench
+    assert not {"calibration.approve", "users.manage", "settings.manage"} & bench
+
+    # the manager signs, and is told about every save (the notification service resolves
+    # this permission, not a username)
+    manager = set(ROLE_PERMISSIONS["CALIBRATION_MANAGER"])
+    assert {"calibration.approve", "calibration.review"} <= manager
+    assert not {"users.manage", "settings.manage"} & manager
+
+    # the administrator is unrestricted
+    assert manager < set(ROLE_PERMISSIONS["ADMIN"])
+    assert bench < set(ROLE_PERMISSIONS["ADMIN"])
+
+    for retired in RETIRED_ROLES:
+        assert retired not in ROLE_PERMISSIONS, retired
 
 
-def test_second_factor_is_enforced_for_the_supervisor_role():
-    settings = Settings()
-    enforced = {role.strip() for role in settings.mfa_enforced_roles.split(",")}
-    assert "SUPERVISOR" in enforced
-    assert "TECHNICAL_REVIEWER" not in enforced
+def test_no_release_still_asks_for_a_second_factor():
+    """2FA was removed in 2.5.0; the login path must not consult the old settings."""
+    from pathlib import Path
+
+    source = (
+        Path(__file__).resolve().parents[1] / "app" / "services" / "auth_service.py"
+    ).read_text(encoding="utf-8")
+    for token in ("mfa_enforced_roles", "totp_secret", "verify_totp"):
+        assert token not in source, f"the login path still reads {token}"
 
 
 async def test_the_three_tiers_are_enforced_by_the_server(
@@ -356,21 +412,16 @@ async def test_the_three_tiers_are_enforced_by_the_server(
     )
     assert denied_review.status_code == 403
 
-    # 2 · the supervisor reviews — and still cannot approve
-    reviewed = await client.post(
-        f"/api/v1/runs/{run_id}/review",
-        json={"password": PASSWORDS["reviewer.phys"], "reason": "مراجعة فنية بعد تنفيذ الاختبارات"},
-        headers=reviewer["hash"],
-    )
-    assert reviewed.status_code in (200, 400), reviewed.text
-    denied_approve = await client.post(
-        f"/api/v1/runs/{run_id}/approve",
-        json={"password": PASSWORDS["reviewer.phys"], "reason": "محاولة اعتماد من المشرف"},
-        headers=reviewer["hash"],
-    )
-    assert denied_approve.status_code == 403
+    # 2 · the bench holds no signature at all — neither the intermediate review nor approval
+    for path, why in (("review", "محاولة مراجعة من المنضدة"), ("approve", "محاولة اعتماد من المنضدة")):
+        denied = await client.post(
+            f"/api/v1/runs/{run_id}/{path}",
+            json={"password": PASSWORDS["analyst.phys"], "reason": why},
+            headers=analyst["hash"],
+        )
+        assert denied.status_code == 403, (path, denied.text)
 
-    # 3 · QA holds the approval tier
+    # 3 · the calibration manager holds the approval tier
     approved = await client.post(
         f"/api/v1/runs/{run_id}/approve",
         json={"password": PASSWORDS["qa.officer"], "reason": "اعتماد ضمان الجودة بعد المراجعة"},
@@ -379,46 +430,51 @@ async def test_the_three_tiers_are_enforced_by_the_server(
     assert approved.status_code in (200, 400), approved.text
 
 
-async def test_a_user_can_carry_more_than_one_role(client, admin_session):
-    """The multi-role assignment is a server fact, not only three checkboxes on a form."""
+async def test_the_role_list_offers_exactly_the_three_offices(client, admin_session):
+    """The create-account form draws its single-select from this list, so the list is the
+    contract: three rows, no retired office, no fourth role."""
     listing = await client.get("/api/v1/users/roles", headers=admin_session["hash"])
     assert listing.status_code == 200
     codes = {row["code"] for row in listing.json()["data"]}
-    assert "SUPERVISOR" in codes and "TECHNICAL_REVIEWER" not in codes
+    assert codes == {"ANALYSIS", "CALIBRATION_MANAGER", "ADMIN"}
 
 
 # ─────────────────────── 5 · the role migration is safe ─────────────────────
 
 
-def test_the_supervisor_migration_moves_rows_and_is_reversible():
-    """The rename is a data migration, not a code-only change.
+def test_the_three_office_migration_is_the_current_head():
+    """The role change is a schema change, not a code-only change.
 
-    Users already hold ``TECHNICAL_REVIEWER`` rows in ``user_roles`` and its permissions in
-    ``role_permissions``. The migration has to carry both across and delete the old row inside
-    one transaction; a downgrade has to put them back, because a rollback that silently drops
-    role assignments would lock supervisors out of the system they were assigned to.
+    2.3.0 proved its rename migration carried ``user_roles`` and ``role_permissions`` rows;
+    the equivalent proof for 2.5.0 is that the head revision is the one that adds the office
+    columns, that it is reversible, and that the data wipe the laboratory asked for lives in a
+    script a person runs — never inside a deploy step.
     """
     from pathlib import Path
 
-    source = (
-        Path(__file__).resolve().parents[1] / "alembic" / "versions" / "0010_supervisor_role.py"
-    ).read_text(encoding="utf-8")
-    assert "revision = " in source and "0010_supervisor_role" in source
-    assert "down_revision" in source and "0009_test_lifecycle" in source
-    for table in ("role_permissions", "user_roles"):
-        assert table in source, f"the migration must carry existing {table} rows"
-    assert "SUPERVISOR" in source and "TECHNICAL_REVIEWER" in source
-    # both directions exist
-    assert source.count("def upgrade") == 1
-    assert source.count("def downgrade") == 1
+    versions = Path(__file__).resolve().parents[1] / "alembic" / "versions"
+    source = (versions / "0013_three_offices.py").read_text(encoding="utf-8")
+    assert "revision = " in source and "0013_three_offices" in source
+    assert "down_revision" in source and "0012_instrument_short_labels" in source
+    assert source.count("def upgrade") == 1 and source.count("def downgrade") == 1
+    assert "legacy_office" in source and "shared_certificates" in source
+    # the wipe is a person's decision, documented where the schema change is
+    assert "release_2_5_0_reset" in source
 
 
-async def test_seeded_roles_and_users_speak_of_a_supervisor(client, admin_session):
+async def test_the_seeded_offices_and_accounts_speak_of_three_offices(client, admin_session):
     response = await client.get("/api/v1/users", headers=admin_session["hash"])
     roles = await client.get("/api/v1/users/roles", headers=admin_session["hash"])
     labels = {row["code"]: row["name_ar"] for row in roles.json()["data"]}
-    assert labels["SUPERVISOR"] == "مشرف المختبر"
-    usernames = {row["username"] for row in response.json()["data"]}
-    assert "supervisor.phys" in usernames
-    supervisor = next(row for row in response.json()["data"] if row["username"] == "supervisor.phys")
-    assert "SUPERVISOR" in supervisor["roles"]
+    assert labels["ANALYSIS"] == "التحليل"
+    assert labels["CALIBRATION_MANAGER"] == "مدير المعايرة"
+    assert labels["ADMIN"] == "مسؤول النظام"
+
+    rows = response.json()["data"]
+    usernames = {row["username"] for row in rows}
+    assert {"admin", "analyst.phys", "qa.officer"} <= usernames
+    admin_row = next(row for row in rows if row["username"] == "admin")
+    assert admin_row["roles"] == ["ADMIN"]
+    # nobody carries a retired office
+    for row in rows:
+        assert not set(row["roles"]) & set(RETIRED_ROLES), row["username"]

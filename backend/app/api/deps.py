@@ -97,27 +97,18 @@ async def get_principal(request: Request, session: SessionDep) -> Principal:
                 message_en="Session revoked",
             )
 
-    # An account still holding an administrator-issued password may do exactly
-    # two things: identify itself and replace that password. Everything else is
-    # refused, because a record signed with a credential the administrator knows
-    # is not attributable to the signer.
+    # ── the forced password change (release 2.5.0) ───────────────────────────
     #
-    # The two gates are listed explicitly (rather than one refusing "everything
-    # else") because a new account can need *both* at once: an administrator-issued
-    # password on a role that also mandates a second factor. Refusing each gate every
-    # path the other one needs left such an account frozen — it could not set the
-    # password because enrolment came first and could not enrol because the password
-    # came first. The refusal below is therefore subtracted, and the order in which the
-    # screens ask for the two is a presentation choice, not a deadlock.
+    # Every account the register creates carries an administrator-issued password, and a
+    # record signed with a credential the administrator knows is not attributable to the
+    # signer. An account in that state may do exactly two things — identify itself and
+    # replace that password — and the gate is written as a refusal of everything else, at
+    # the dependency layer, so it cannot be bypassed by a screen that forgets to check.
+    #
+    # There is no second gate any more: 2.5.0 removed the second factor from the login flow,
+    # so this is the only state that needs an exception, and the exception is small.
     if principal.must_change_password and request.url.path not in PASSWORD_CHANGE_ALLOWED_PATHS:
-        if request.url.path not in MFA_ENROLMENT_ALLOWED_PATHS:
-            raise PasswordChangeRequiredError()
-
-    # Same idea for a missing second factor on a role that requires one: the user
-    # can reach enrolment and nothing else, so they are never stranded.
-    if principal.mfa_enrolment_required and request.url.path not in MFA_ENROLMENT_ALLOWED_PATHS:
-        if request.url.path not in PASSWORD_CHANGE_ALLOWED_PATHS:
-            raise MfaEnrolmentRequiredError()
+        raise PasswordChangeRequiredError()
 
     request.state.principal = principal
     user_ctx.set(principal.username)

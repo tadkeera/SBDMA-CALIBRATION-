@@ -46,8 +46,12 @@ from app.models.rbac import User, UserRole
 
 log = get_logger("sbdma.notices")
 
-#: A run that has been executed and is waiting for the supervisor's signature.
+#: Retired stage name, kept so old rows keep their meaning: the technical review that the
+#: three-office model merged into the manager's approval.
 STAGE_SUPERVISOR = "SUPERVISOR_REVIEW"
+#: A saved calibration waiting for the calibration manager (release 2.5.0 — the single
+#: approval stage).
+STAGE_MANAGER = "MANAGER_APPROVAL"
 #: The supervisor has signed; the run is waiting for QA.
 STAGE_QA = "QA_APPROVAL"
 #: QA signed and the run is locked — the certificate is available.
@@ -120,6 +124,20 @@ class ApprovalNoticeService:
             if department_id is None or user.department_id == department_id:
                 scoped.append(user)
         return scoped
+
+    async def _reviewers(self, *, department_id: uuid.UUID | None) -> list[User]:
+        """The office that signs the technical review.
+
+        Not only ``SUPERVISOR``: QA and the administrator of accounts hold
+        ``calibration.review`` too, and they can legitimately sign the first stage (the
+        laboratory's own rule is that an administrator may carry out quality work, it just
+        cannot sign its *own* run). A bench supervisor who was never the reviewer of a run
+        is a real way for the laboratory to lose a workflow, so the notice goes to every
+        office that can act — the run itself still enforces segregation of duties.
+        """
+        return await self._users_with_permission(
+            "calibration.review", department_id=department_id
+        )
 
     # ──────────────────────────────── writing ─────────────────────────────── #
 
@@ -207,54 +225,34 @@ class ApprovalNoticeService:
             "tests": test_codes,
             "actor": actor_label,
         }
-        supervisors = await self._users_with_permission(
-            "calibration.review", department_id=department_id, roles=frozenset({"SUPERVISOR"})
+        # One recipient office in the three-office model (2.5.0): the calibration manager
+        # reviews *and* approves, so there is one notification and one queue. It is resolved
+        # from the approval permission rather than from a username list, so appointing a
+        # second manager needs no code change.
+        managers = await self._users_with_permission(
+            "calibration.approve", department_id=department_id
         )
-        approvers = await self._users_with_permission(
-            "calibration.approve", department_id=department_id, roles=frozenset({"QA_APPROVER"})
-        )
-        first = await self._notify(
-            users=supervisors,
-            event="RUN_AWAITING_REVIEW",
+        sent = await self._notify(
+            users=managers,
+            event="RUN_AWAITING_APPROVAL",
             run_id=run_id,
-            stage=STAGE_SUPERVISOR,
+            stage=STAGE_MANAGER,
             severity="warning",
-            title_ar=f"معايرة بانتظار مراجعتك: {execution_code}",
-            title_en=f"Calibration awaiting your review: {execution_code}",
+            title_ar=f"اختبار معايرة بانتظار اعتمادك: {execution_code}",
+            title_en=f"A calibration awaits your approval: {execution_code}",
             body_ar=(
-                f"سجّل {actor_label} تشغيل معايرة على {instrument_label} وحالته {overall}. "
+                f"حفظ {actor_label} نتيجة معايرة على {instrument_label} وحالتها {overall}. "
                 f"الاختبارات: {'، '.join(test_codes) if test_codes else '—'}. "
-                "المراجعة الفنية تفتح مسار اعتماد ضمان الجودة."
-            ),
-            payload=payload,
-            skip_user_id=actor_id,
-        )
-        second = await self._notify(
-            users=approvers,
-            event="RUN_AWAITING_QA",
-            run_id=run_id,
-            stage=STAGE_QA,
-            severity="info",
-            title_ar=f"معايرة في الطريق إلى الاعتماد: {execution_code}",
-            title_en=f"Calibration on its way to approval: {execution_code}",
-            body_ar=(
-                f"انتظار المراجعة الفنية للتشغيل {execution_code} على {instrument_label} "
-                f"({overall}). الاعتماد النهائي لن يتم قبل توقيع مشرف المختبر."
+                "التقرير مسودة حتى تعتمده؛ وبعد الاعتماد تُتاح الشهادة الرسمية الكاملة والمشاركة."
             ),
             payload=payload,
             skip_user_id=actor_id,
         )
         log.info(
-            "approval notices written for a new run",
-            extra={
-                "extra_fields": {
-                    "run": execution_code,
-                    "supervisor_notices": first,
-                    "qa_notices": second,
-                }
-            },
+            "approval notice written for a new run",
+            extra={"extra_fields": {"run": execution_code, "manager_notices": sent}},
         )
-        return {"supervisor": first, "qa": second}
+        return {"manager": sent, "supervisor": sent, "qa": sent}
 
     async def run_reviewed(
         self,
@@ -275,7 +273,7 @@ class ApprovalNoticeService:
             "actor": reviewer_label,
         }
         approvers = await self._users_with_permission(
-            "calibration.approve", department_id=department_id, roles=frozenset({"QA_APPROVER"})
+            "calibration.approve", department_id=department_id
         )
         qa = await self._notify(
             users=approvers,
@@ -283,12 +281,12 @@ class ApprovalNoticeService:
             run_id=run_id,
             stage=STAGE_QA,
             severity="warning",
-            title_ar=f"اعتماد ضمان الجودة مطلوب: {execution_code}",
-            title_en=f"QA approval required: {execution_code}",
+            title_ar=f"مراجعة فنية بانتظار الاعتماد: {execution_code}",
+            title_en=f"Technical review awaiting approval: {execution_code}",
             body_ar=(
                 f"وقّع {reviewer_label} المراجعة الفنية للتشغيل {execution_code} على "
-                f"{instrument_label} ({overall}). التشغيل بانتظار اعتمادك؛ بعده تُقفل "
-                "النتائج وتُتاح الشهادة الرسمية دون علامة مسودة."
+                f"{instrument_label} ({overall}). التشغيل بانتظار اعتماد ضمان الجودة؛ بعده "
+                "تُقفل النتائج وتُتاح الشهادة الرسمية دون علامة مسودة."
             ),
             payload=payload,
             skip_user_id=actor_id,

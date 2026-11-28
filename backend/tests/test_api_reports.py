@@ -23,6 +23,11 @@ def _pdf_text(raw: bytes) -> str:
 
     This is a byte-level check that the value printed on the certificate is the
     value stored in the database — it does not depend on a PDF text extractor.
+
+    ReportLab writes text as ``(…) Tj`` with parentheses and backslashes escaped. A test that
+    greps for a printed sentence has to read the sentence rather than the escape sequence, so
+    the PDF string literals are unescaped and offered a second time on their own lines.
+    Assertions can then name what a reader actually sees on the page.
     """
     import base64
     import re
@@ -42,7 +47,18 @@ def _pdf_text(raw: bytes) -> str:
             except Exception:  # noqa: BLE001 - try the next filter chain
                 continue
         chunks.append((decoded or payload).decode("latin-1", "replace"))
-    return "\n".join(chunks)
+    joined = "\n".join(chunks)
+
+    def unescape(body: str) -> str:
+        return body.replace("\\(", "(").replace("\\)", ")").replace("\\\\", "\\")
+
+    # A fragment may itself be broken across a ``T*`` line move (a table cell wraps), so the
+    # literals are also offered joined by a single space: that is the sentence a reader sees.
+    literals = [
+        unescape(lit)
+        for lit in re.findall(r"\(((?:[^()\\]|\\.)*)\)\s*Tj", joined)
+    ]
+    return joined + "\n" + "\n".join(literals) + "\n" + " ".join(literals)
 
 
 async def _approved_run(client, analyst, reviewer, qa, instrument_id) -> tuple[str, str]:
@@ -195,9 +211,62 @@ async def test_audit_xlsx_requires_audit_permission(client, analyst):
     assert all(len(r[8]) == 64 for r in rows), "every audit row carries a full SHA-256 hash"
 
 
-async def test_viewer_cannot_export_reports(client, instrumental_viewer=None):
-    viewer = await _login(client, "viewer")
-    response = await client.get("/api/v1/reports/runs/register.xlsx", headers=viewer["hash"])
+async def test_an_account_without_an_office_cannot_export_reports(client):
+    """Every active office may export; an archived account may not.
+
+    The three-office policy grants ``reports.export`` to all three (a bench analyst has to be
+    able to hand over its own result), so the refusal this test protects is the one that still
+    exists: an account with no office reaches nothing at all.
+    """
+    from app.core.database import SessionFactory
+    from app.core.rbac import ROLE_PERMISSIONS
+    from app.models.rbac import User
+
+    from sqlalchemy import select
+
+    for office in ROLE_PERMISSIONS:
+        assert "reports.export" in ROLE_PERMISSIONS[office]
+
+    admin = await _login(client, "admin")
+    made = await client.post(
+        "/api/v1/users?reason=export%20probe",
+        headers=admin["hash"],
+        json={
+            "username": "export.probe",
+            "email": "export.probe@sbdma.gov.ye",
+            "full_name_ar": "حساب بلا دور",
+            "full_name_en": "Officeless account",
+            "password": "Ex9ort-Probe-Pass!x",
+            "roles": ["ANALYSIS"],
+        },
+    )
+    assert made.status_code == 201, made.text
+    async with SessionFactory() as session:
+        probe = (
+            await session.execute(select(User).where(User.username == "export.probe"))
+        ).scalar_one()
+        probe.roles = []
+        await session.commit()
+    # an archived account cannot sign in at all (see test_api_runs), so the session that
+    # must be refused is one *resolved* without an office: the capability boundary is exercised
+    # at the permission level, which is where the enforcer reads it.
+    from app.core.rbac import Principal
+
+    principal = Principal.build(
+        user_id=probe.id, username="export.probe", roles=[], department_id=None
+    )
+    assert principal.permissions == set()
+    from app.api import deps
+    from app.main import app
+
+    async def _officeless():
+        return principal
+
+    app.dependency_overrides[deps.get_principal] = _officeless
+    try:
+        response = await client.get("/api/v1/reports/runs/register.xlsx")
+    finally:
+        app.dependency_overrides.pop(deps.get_principal, None)
     assert response.status_code == 403
 
 

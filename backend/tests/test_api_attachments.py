@@ -170,9 +170,59 @@ async def test_oversize_upload_is_refused_before_it_is_stored(
     assert "limit" in response.json()["errors"][0]["message_en"].lower()
 
 
-async def test_viewer_cannot_file_evidence(client, instrument_id, prepared_db):
-    viewer = await _login(client, "viewer")
-    response = await _upload(client, viewer, instrument_id)
+async def test_an_account_without_an_office_cannot_file_evidence(client, instrument_id, prepared_db):
+    """The capability, not the seniority, decides.
+
+    2.5.0 gives all three offices ``attachments.manage`` (the bench files its own evidence and
+    the manager files what it reviewed), so the account to refuse is one with no office at
+    all — an archived account. That is also the case an auditor asks about: what does a
+    retired person's still-valid password get you? Nothing.
+    """
+    from app.core.database import SessionFactory
+    from app.models.rbac import User
+
+    from sqlalchemy import select
+
+    admin = await _login(client, "admin")
+    made = await client.post(
+        "/api/v1/users?reason=attachment%20probe",
+        headers=admin["hash"],
+        json={
+            "username": "evidence.probe",
+            "email": "evidence.probe@sbdma.gov.ye",
+            "full_name_ar": "حساب بلا دور",
+            "full_name_en": "Officeless account",
+            "password": "Ev1dence-Probe-Pass!x",
+            "roles": ["ANALYSIS"],
+        },
+    )
+    assert made.status_code == 201, made.text
+    async with SessionFactory() as session:
+        probe = (
+            await session.execute(select(User).where(User.username == "evidence.probe"))
+        ).scalar_one()
+        probe.roles = []
+        await session.commit()
+    # an archived account cannot sign in at all (see test_api_runs), so the session that
+    # must be refused is one *resolved* without an office: the capability boundary is exercised
+    # at the permission level, which is where the enforcer reads it.
+    from app.core.rbac import Principal
+
+    principal = Principal.build(
+        user_id=probe.id, username="evidence.probe", roles=[], department_id=None
+    )
+    assert principal.permissions == set()
+    from app.api import deps
+    from app.main import app
+
+    async def _officeless():
+        return principal
+
+    app.dependency_overrides[deps.get_principal] = _officeless
+    try:
+        response = await _upload(client, {"hash": {}}, instrument_id)
+    finally:
+        app.dependency_overrides.pop(deps.get_principal, None)
     assert response.status_code == 403
     assert response.json()["errors"][0]["code"] == "PERMISSION_DENIED"
 

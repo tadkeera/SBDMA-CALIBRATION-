@@ -2,13 +2,13 @@
 
 import { useRouter } from 'next/navigation';
 import { useEffect, useState } from 'react';
-import { ArrowRight, KeyRound, Gauge, Languages, Lock, ShieldCheck, User } from 'lucide-react';
+import { ArrowRight, Gauge, Languages, Lock, ShieldCheck, User } from 'lucide-react';
 import { Letterhead } from '@/components/Letterhead';
 import { useApp } from '@/components/AppProvider';
 import { db } from '@/core/db/database';
 import { TESTS } from '@/core/protocol';
 import { ApiError } from '@/core/api/client';
-import { ROLE_LABELS } from '@/core/types';
+import { ROLE_LABELS, homeFor } from '@/core/types';
 import { DEV_CREDIT_URL } from '@/core/constants';
 
 /**
@@ -18,6 +18,10 @@ import { DEV_CREDIT_URL } from '@/core/constants';
  * browser: the session lives in httpOnly cookies. The username list is only a
  * convenience — any username may be typed, and the server answers uniformly for
  * unknown accounts and wrong passwords so account existence is not disclosed.
+ *
+ * Release 2.5.0: one factor. The verification-code field, the enrolment screen and the
+ * client-side code validation are gone; the only gate left on this path is the forced
+ * password change, which `Shell` turns into the dedicated /set-password screen.
  */
 export default function LoginPage() {
   const { t, lang, setLang, signIn, notify, session, authError, working } = useApp();
@@ -25,10 +29,6 @@ export default function LoginPage() {
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [err, setErr] = useState<string | null>(null);
-  // second factor (21 CFR Part 11.200(a)(1)(i)): revealed only when the server
-  // says a code is required, so password-only roles keep the simple form
-  const [needsCode, setNeedsCode] = useState(false);
-  const [code, setCode] = useState('');
 
   // remember the last successful username (never the password)
   useEffect(() => {
@@ -42,10 +42,11 @@ export default function LoginPage() {
   }, []);
 
   useEffect(() => {
-    if (session) {
-      const role = session.roles[0] ?? 'VIEWER';
-      router.replace(role === 'QA_APPROVER' ? '/qa' : role === 'ENGINEERING_SERVICE' ? '/engineering' : '/');
-    }
+    if (!session) return;
+    // A session still holding an administrator-issued password goes to the dedicated
+    // screen; every other session lands on the dashboard of its office.
+    if (session.must_change_password) router.replace('/set-password');
+    else router.replace(homeFor(session.roles[0]));
   }, [session, router]);
 
   const submit = async () => {
@@ -54,27 +55,20 @@ export default function LoginPage() {
       setErr(t('أدخل اسم المستخدم وكلمة المرور.', 'Enter your username and password.'));
       return;
     }
-    if (needsCode) {
-      if (!/^\d{6}$/.test(code.trim())) {
-        setErr(t('رمز التحقق يتكون من 6 أرقام.', 'The verification code is 6 digits.'));
-        return;
-      }
-    }
     try {
-      const account = await signIn(username.trim(), password, needsCode ? code.trim() : undefined);
+      const account = await signIn(username.trim(), password);
       setPassword('');
       notify('success', t('تم تسجيل الدخول', 'Signed in'), ROLE_LABELS[account.role][lang]);
-      router.push(account.role === 'QA_APPROVER' ? '/qa' : account.role === 'ENGINEERING_SERVICE' ? '/engineering' : '/');
-    } catch (error) {
-      // The password was right but a second factor is demanded. Keep the password
-      // so the user only has to supply the code — and never say "wrong password"
-      // here, which would be misleading and would train them to reset it.
-      if (error instanceof ApiError && (error.code === 'SECOND_FACTOR_REQUIRED' || error.code === 'MFA_ENROLMENT_REQUIRED')) {
-        setNeedsCode(error.code === 'SECOND_FACTOR_REQUIRED');
-        setErr(null);
-        setPassword(password);
+      if (account.mustChangePassword) {
+        router.push('/set-password');
         return;
       }
+      router.push(homeFor(account.role));
+    } catch (error) {
+      // A refused sign-in says nothing about whether the account exists: the server
+      // answers uniformly for an unknown username, a wrong password, a locked account
+      // and a disabled one, and the screen repeats only what it was told.
+      if (error instanceof ApiError) setErr(error.text(lang));
       setPassword('');
     }
   };
@@ -161,27 +155,6 @@ export default function LoginPage() {
               placeholder="••••••••"
             />
           </div>
-
-          {needsCode && (
-            <>
-              <label className="label" htmlFor="totp">{t('رمز التحقق (6 أرقام)', 'Verification code (6 digits)')}</label>
-              <div className="relative mb-4">
-                <KeyRound size={14} className="absolute top-2.5 ltr:left-2.5 rtl:right-2.5" style={{ color: 'var(--text-muted)' }} />
-                <input
-                  id="totp"
-                  inputMode="numeric"
-                  autoComplete="one-time-code"
-                  maxLength={6}
-                  className="input ps-8 mono tracking-[0.4em]"
-                  value={code}
-                  onChange={(e) => setCode(e.target.value.replace(/\D/g, ''))}
-                  onKeyDown={(e) => e.key === 'Enter' && submit()}
-                  placeholder="000000"
-                  autoFocus
-                />
-              </div>
-            </>
-          )}
 
           {(err ?? authError) && (
             <p className="mb-3 rounded-lg px-3 py-2 text-[11.5px] font-semibold" style={{ color: 'var(--fail)', background: 'rgba(180,35,24,.08)' }}>

@@ -83,9 +83,25 @@ class User(Base, UUIDPrimaryKey, Timestamped, SoftDeletable):
     totp_enrolled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     #: Argon2 hashes of the one-time recovery codes; plaintext is shown once
     totp_recovery_hashes: Mapped[list[str] | None] = mapped_column(ARRAY(String(255)))
+    #: Release 2.5.0 — this account predates the identity rebuild and was archived rather
+    #: than deleted, because the audit chain still names it. It authenticates and reaches
+    #: nothing; the flag makes that state visible in the register instead of leaving an
+    #: account with no office looking like a mistake.
+    legacy_office: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
 
     department: Mapped[LabDepartment | None] = relationship(back_populates="users")
+    #: One office per account (release 2.5.0). The join table is kept because history
+    #: (audit rows, archived accounts) refers to it, but the application reads and writes
+    #: exactly one row: a person is either bench, approver or administrator.
     roles: Mapped[list[Role]] = relationship(secondary="user_roles", lazy="selectin")
+
+    @property
+    def role_code(self) -> str:
+        return self.roles[0].code if self.roles else "LEGACY"
+
+    @property
+    def role(self) -> Role | None:
+        return self.roles[0] if self.roles else None
 
 
 class UserRole(Base):

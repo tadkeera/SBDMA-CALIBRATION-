@@ -114,23 +114,15 @@ test('the users dialog offers every role as a checkbox, several at once', async 
     .first()
     .click();
 
-  // The role group is a checkbox list, and the second tier is named "Supervisor".
-  const group = page.locator('[role="group"][aria-label="roles"]');
-  await expect(group).toBeVisible();
-  const boxes = group.locator('input[type="checkbox"]');
-  expect(await boxes.count()).toBeGreaterThanOrEqual(5);
-  await expect(group).toContainText(/SUPERVISOR/);
-  await expect(group).not.toContainText(/TECHNICAL_REVIEWER/);
-
-  // two roles can be ticked at the same time — the point of the control
-  const first = boxes.first();
-  if (!(await first.isDisabled())) await first.check();
-  const second = boxes.nth(1);
-  if (!(await second.isDisabled())) await second.check();
-  if (!(await first.isDisabled()) && !(await second.isDisabled())) {
-    await expect(first).toBeChecked();
-    await expect(second).toBeChecked();
+  // Release 2.5.0: the office is a single-select of exactly three, not a checkbox list.
+  // A person holds one office; ticking two was the old model's way of expressing that.
+  const offices = page.locator('select[name="role"]');
+  await expect(offices).toBeVisible();
+  await expect(offices.locator('option')).toHaveCount(3);
+  for (const office of ['ANALYSIS', 'CALIBRATION_MANAGER', 'ADMIN']) {
+    await expect(offices.locator(`option[value="${office}"]`)).toHaveCount(1);
   }
+  await expect(page.locator('[role="group"][aria-label="roles"]')).toHaveCount(0);
 
   await settle(page);
 });

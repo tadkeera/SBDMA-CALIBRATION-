@@ -26,22 +26,26 @@ from app.models.rbac import LabDepartment, Role, User
 
 FORCE_PASSWORD_CHANGE = os.environ.get("SBDMA_SEED_FORCE_PASSWORD_CHANGE", "0") == "1"
 
+#: The demo set for a *fresh* development database, expressed in the three offices of release
+#: 2.5.0. The usernames are unchanged so the documents, screenshots and reports written for
+#: earlier releases still name a real account; what changed is the office each one holds.
+#:
+#: ``qa.officer`` and ``qa.manager`` are Calibration Managers (they approve), the two
+#: analysts hold Analysis (they measure), and ``supervisor.phys`` / ``reviewer.phys`` read and
+#: measure like an analyst — the three-office model has no separate reviewer office, so a
+#: "supervisor" in this seed set is a senior analyst. ``sys.admin`` is the second
+#: Administrator, which is what the laboratory asked a system administrator to be.
 SEED_USERS = (
-    ("admin", "admin@sbdma.gov.ye", "المدير الأعلى للنظام", "Super Administrator", "QA", "SUPER_ADMIN", "SBDMA_ADMIN_PASSWORD"),
-    # A system administrator that runs accounts and equipment but holds no signature of
-    # its own. It exists so that "the administrator cannot appoint an approver" is a
-    # statement about a real account rather than about a role with no user; the approval
-    # authority is granted by the super administrator or by QA (permission
-    # authority.grant), never by the person who only manages accounts.
-    ("sys.admin", "sys.admin@sbdma.gov.ye", "مسؤول النظام", "System Administrator", "QA", "SYSTEM_ADMIN", "SBDMA_SYSADMIN_PASSWORD"),
-    ("qa.manager", "qa.manager@sbdma.gov.ye", "مدير ضمان الجودة", "QA Manager", "QA", "QA_APPROVER", "SBDMA_QA_MANAGER_PASSWORD"),
-    ("qa.officer", "qa.officer@sbdma.gov.ye", "مسؤول ضمان الجودة", "QA Officer", "QA", "QA_APPROVER", "SBDMA_QA_OFFICER_PASSWORD"),
-    ("supervisor.phys", "supervisor.phys@sbdma.gov.ye", "مشرف مختبر الفيزياء", "Physics Lab Supervisor", "PHYS", "SUPERVISOR", "SBDMA_SUPERVISOR_PASSWORD"),
-    ("analyst.phys", "analyst.phys@sbdma.gov.ye", "محلل مختبر الفيزياء", "Physics Lab Analyst", "PHYS", "ANALYST", "SBDMA_ANALYST_PASSWORD"),
-    ("analyst.chem", "analyst.chem@sbdma.gov.ye", "محلل مختبر الكيمياء", "Chemistry Lab Analyst", "CHEM", "ANALYST", "SBDMA_ANALYST2_PASSWORD"),
-    ("reviewer.phys", "reviewer.phys@sbdma.gov.ye", "مشرف المختبر — الفيزياء", "Lab Supervisor — Physics", "PHYS", "SUPERVISOR", "SBDMA_REVIEWER_PASSWORD"),
-    ("technician", "technician@sbdma.gov.ye", "فني صيانة", "Maintenance Technician", "PHYS", "ENGINEERING_SERVICE", "SBDMA_TECHNICIAN_PASSWORD"),
-    ("viewer", "viewer@sbdma.gov.ye", "مطالع", "Read-only Viewer", "QA", "VIEWER", "SBDMA_VIEWER_PASSWORD"),
+    ("admin", "admin@sbdma.gov.ye", "مسؤول النظام", "Administrator", "QA", "ADMIN", "SBDMA_ADMIN_PASSWORD"),
+    ("sys.admin", "sys.admin@sbdma.gov.ye", "مسؤول النظام — ثانٍ", "Administrator (second)", "QA", "ADMIN", "SBDMA_SYSADMIN_PASSWORD"),
+    ("qa.manager", "qa.manager@sbdma.gov.ye", "مدير المعايرة", "Calibration Manager", "QA", "CALIBRATION_MANAGER", "SBDMA_QA_MANAGER_PASSWORD"),
+    ("qa.officer", "qa.officer@sbdma.gov.ye", "مدير المعايرة — ثانٍ", "Calibration Manager (second)", "QA", "CALIBRATION_MANAGER", "SBDMA_QA_OFFICER_PASSWORD"),
+    ("supervisor.phys", "supervisor.phys@sbdma.gov.ye", "محلل أول — الفيزياء", "Senior Analyst — Physics", "PHYS", "ANALYSIS", "SBDMA_SUPERVISOR_PASSWORD"),
+    ("analyst.phys", "analyst.phys@sbdma.gov.ye", "محلل مختبر الفيزياء", "Physics Lab Analyst", "PHYS", "ANALYSIS", "SBDMA_ANALYST_PASSWORD"),
+    ("analyst.chem", "analyst.chem@sbdma.gov.ye", "محلل مختبر الكيمياء", "Chemistry Lab Analyst", "CHEM", "ANALYSIS", "SBDMA_ANALYST2_PASSWORD"),
+    ("reviewer.phys", "reviewer.phys@sbdma.gov.ye", "محلل أول — الفيزياء (ثانٍ)", "Senior Analyst — Physics (second)", "PHYS", "ANALYSIS", "SBDMA_REVIEWER_PASSWORD"),
+    ("technician", "technician@sbdma.gov.ye", "فني صيانة — بصلاحية تحليل", "Maintenance Technician (analysis)", "PHYS", "ANALYSIS", "SBDMA_TECHNICIAN_PASSWORD"),
+    ("viewer", "viewer@sbdma.gov.ye", "محلل — قراءة فقط", "Analyst (read-only)", "QA", "ANALYSIS", "SBDMA_VIEWER_PASSWORD"),
 )
 
 CREDENTIALS_FILE = os.environ.get("SBDMA_CREDENTIALS_FILE", "/tmp/sbdma-seed-credentials.txt")

@@ -9,6 +9,7 @@ from typing import Any
 from sqlalchemy import (
     Boolean,
     CheckConstraint,
+    UniqueConstraint,
     DateTime,
     Enum,
     ForeignKey,
@@ -70,6 +71,10 @@ class CalibrationRun(Base, UUIDPrimaryKey, Timestamped):
     qa_approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     certificate_hash: Mapped[str | None] = sha256_column()
     is_locked: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False, index=True)
+    #: Release 2.5.0 — "share with another department". The action exists from the moment the
+    #: calibration manager approves; the first row written here is what makes the share
+    #: visible, and a department list can be widened later without touching this column.
+    shared_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     breakdown_component: Mapped[str | None] = mapped_column(String(48))
     revision: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
     started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
@@ -100,6 +105,31 @@ class CalibrationRun(Base, UUIDPrimaryKey, Timestamped):
             name="locked_requires_hash",
         ),
     )
+
+
+class SharedCertificate(Base, UUIDPrimaryKey, Timestamped):
+    """One approved certificate shared with one department.
+
+    The laboratory asked for a "share with other departments" action that is prepared now and
+    configurable later; this is the prepared half. A row names the run, the department that
+    received it, the person who shared it and the reason, so the sharing is as auditable as
+    the signature it publishes. Nothing reads it yet beyond the approvals screen — that is the
+    point: the action can be switched on for a real recipient without a schema change.
+    """
+
+    __tablename__ = "shared_certificates"
+    __table_args__ = (
+        UniqueConstraint("run_id", "department_id", name="uq_shared_run_department"),
+    )
+
+    run_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("calibration_runs.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    department_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("lab_departments.id"), nullable=False, index=True
+    )
+    shared_by: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id"), nullable=False)
+    note: Mapped[str | None] = mapped_column(Text)
 
 
 class CalibrationTestResult(Base, UUIDPrimaryKey, Timestamped):

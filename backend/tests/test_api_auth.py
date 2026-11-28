@@ -36,7 +36,7 @@ async def test_login_returns_token_and_permissions(client):
     data = response.json()["data"]
     assert data["token_type"] == "bearer"
     assert "calibration.run" in data["user"]["permissions"]
-    assert data["user"]["roles"] == ["ANALYST"]
+    assert data["user"]["roles"] == ["ANALYSIS"]
     # httpOnly cookies are set as well as the returned bearer token
     assert "sbdma_access" in response.cookies
 

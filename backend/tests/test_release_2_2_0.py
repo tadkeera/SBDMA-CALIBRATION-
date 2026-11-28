@@ -310,12 +310,22 @@ async def test_single_test_certificate_refused_for_an_unknown_test(client, analy
     assert response.status_code == 404
 
 
-async def test_single_test_certificate_requires_export_permission(client, analyst, reviewer, qa, instrument_id, viewer):
+async def test_single_test_certificate_requires_a_session_first(
+    client, analyst, reviewer, qa, instrument_id
+):
+    """Export is no longer an office privilege — 2.5.0 grants it to all three — so the
+    boundary this test now guards is the one that still exists: a document is never served
+    without an authenticated, office-bearing session."""
     run_id, _ = await _approved_run(client, analyst, reviewer, qa, instrument_id)
-    response = await client.get(
-        f"/api/v1/reports/runs/{run_id}/tests/T08/certificate.pdf", headers=viewer["hash"]
-    )
-    assert response.status_code == 403
+    # the shared test client keeps the session cookie from the logins above, so "no session"
+    # has to be arranged explicitly rather than by simply omitting the header
+    client.cookies.clear()
+    anonymous = await client.get(f"/api/v1/reports/runs/{run_id}/tests/T08/certificate.pdf")
+    assert anonymous.status_code == 401, anonymous.text
+    from app.core.rbac import ROLE_PERMISSIONS
+
+    for office in ROLE_PERMISSIONS:
+        assert "reports.export" in ROLE_PERMISSIONS[office], office
 
 
 # ───────────────────────── 6 · reference manual ─────────────────────────────
@@ -400,9 +410,13 @@ async def test_manual_export_is_audited(client, analyst, admin_session):
     assert new_values["scope"] == "T01"
 
 
-async def test_manual_pdf_requires_export_permission(client, viewer):
-    response = await client.get("/api/v1/reference-manual/manual.pdf", headers=viewer["hash"])
-    assert response.status_code == 403
+async def test_manual_pdf_requires_a_session(client, viewer):
+    client.cookies.clear()
+    response = await client.get("/api/v1/reference-manual/manual.pdf")
+    assert response.status_code == 401, response.text
+    # the invited viewer office nonetheless reaches it: reading the manual is not a privilege
+    allowed = await client.get("/api/v1/reference-manual/manual.pdf", headers=viewer["hash"])
+    assert allowed.status_code == 200, allowed.text
 
 
 async def test_manual_unknown_test_is_404(client, analyst):

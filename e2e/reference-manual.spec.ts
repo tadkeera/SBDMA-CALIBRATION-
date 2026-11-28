@@ -11,10 +11,10 @@
  *     interface language is;
  *  4. the Reference Manual renders every section, is searchable, and its PDF downloads.
  *
- * Sign-in notes: `signInAs` drives the real login form. The administrator's session is
- * a saved storage state (the account carries a second factor, which global setup has
- * already enrolled); the analyst has no factor, so a plain context is enough — and
- * using a *separate context* is what makes the "another user" check meaningful.
+ * Sign-in notes: `signInAs` drives the real login form (password only — release 2.5.0
+ * removed the second factor). The administrator's session is a saved storage state; the
+ * analyst signs in fresh in its own context, and using a *separate context* is what makes
+ * the "another user" check meaningful.
  */
 
 import { bilingual, open, settle, signInAs } from "./lib/browser";

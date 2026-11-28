@@ -143,74 +143,14 @@ async def client(prepared_db: None) -> AsyncIterator:
 
 
 async def login(client, username: str) -> dict:
-    """Sign in, satisfying a role-mandated second factor when one applies.
+    """Sign in with a password and nothing else.
 
-    Roles in ``mfa_enforced_roles`` cannot reach anything but the enrolment routes
-    until they hold a factor (that is the Part 11 control). Tests that need such a
-    role therefore enrol transparently here, so every existing test keeps
-    exercising the behaviour it was written for instead of the gate.
-
-    Two states are handled: the account may be *unenrolled* (a restricted session
-    comes back and enrolment happens on it), or already *enrolled* by an earlier
-    test in the same session-wide schema (a code is required up front).
+    Release 2.5.0 removed the second factor from the login flow, so this fixture no longer
+    mints codes, enrols accounts or clears a replay counter. What remains is the honest
+    sign-in the application performs — which is also why the tests below can assert that a
+    login succeeds without a code.
     """
-    import pyotp
-    from sqlalchemy import select
-
-    from app.core.database import SessionFactory
-    from app.core.mfa import decrypt_secret
-    from app.models.rbac import User
-
-    async def state_for(name: str) -> tuple[str | None, int | None]:
-        """Return (secret, last_used_counter) for an enrolled account."""
-        async with SessionFactory() as session:
-            user = (
-                await session.execute(select(User).where(User.username == name))
-            ).scalar_one_or_none()
-            if user is None or not user.totp_enabled or not user.totp_secret:
-                return None, None
-            return decrypt_secret(user.totp_secret), user.totp_last_counter
-
-    async def secret_for(name: str) -> str | None:
-        async with SessionFactory() as session:
-            user = (
-                await session.execute(select(User).where(User.username == name))
-            ).scalar_one_or_none()
-            if user is None or not user.totp_enabled or not user.totp_secret:
-                return None
-            return decrypt_secret(user.totp_secret)
-
     payload = {"username": username, "password": PASSWORDS[username]}
-
-    # Pick a code the server will accept *before* sending it. A rejected code is
-    # counted as a failed login (by design), so guessing would lock the fixture
-    # accounts out mid-run.
-    #
-    # The replay guard stores the last accepted time-step. If an earlier login in
-    # this run already spent the current step, the stored counter is at or ahead
-    # of the wall clock and no code can be valid until time moves on. Rather than
-    # sleep 30 seconds per test, the fixture clears that counter: the tests own the
-    # clock, and this is exactly what a real user experiences as "wait for the
-    # next code".
-    existing, last_counter = await state_for(username)
-    if existing is not None:
-        import pyotp as _pyotp
-
-        counter_now = int(
-            _pyotp.TOTP(existing).timecode(
-                __import__("datetime").datetime.now(__import__("datetime").timezone.utc)
-            )
-        )
-        if last_counter is not None and last_counter >= counter_now:
-            async with SessionFactory() as session:
-                await session.execute(
-                    __import__("sqlalchemy").text(
-                        "UPDATE users SET totp_last_counter = NULL WHERE username = :u"
-                    ),
-                    {"u": username},
-                )
-                await session.commit()
-        payload["totp_code"] = _pyotp.TOTP(existing).generate_otp(counter_now)
 
     # The sign-in budget (5/min per address) is a control with its own tests; a test
     # that needs four identities in its setup must not spend another control's
@@ -221,19 +161,6 @@ async def login(client, username: str) -> dict:
     await _limiter.clear()
 
     first = await client.post("/api/v1/auth/login", json=payload)
-
-    # unenrolled enforced role: restricted session, then enrol on it
-    if first.status_code == 200 and (first.json().get("data") or {}).get(
-        "user", {}
-    ).get("mfa_enrolment_required"):
-        header = {"Authorization": f"Bearer {first.json()['data']['access_token']}"}
-        begun = await client.post("/api/v1/auth/mfa/enrol", headers=header)
-        secret = begun.json()["data"]["secret"]
-        await client.post(
-            "/api/v1/auth/mfa/activate", headers=header, json={"code": pyotp.TOTP(secret).now()}
-        )
-        payload["totp_code"] = pyotp.TOTP(secret).at(int(__import__("time").time()) + 30)
-        first = await client.post("/api/v1/auth/login", json=payload)
 
     assert first.status_code == 200, first.text
     body = first.json()
@@ -287,3 +214,14 @@ async def instrument_id(client, admin_session) -> uuid.UUID:  # noqa: ANN001
 async def admin_session(client):
     data = await login(client, "admin")
     return {**data, "client": client}
+
+
+@pytest.fixture()
+async def qa2(client):
+    """A *second* calibration manager.
+
+    Segregation of duties makes one person unable to sign both the intermediate review and the
+    approval of the same run, so a test that exercises the optional review stage needs two
+    managers — which is also the laboratory's own reason for appointing a second one.
+    """
+    return await login(client, "qa.manager")

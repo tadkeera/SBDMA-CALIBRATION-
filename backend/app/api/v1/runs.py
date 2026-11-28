@@ -4,6 +4,7 @@ import uuid
 from typing import Annotated
 
 from fastapi import APIRouter, Header, Query, Request
+from pydantic import BaseModel, Field
 
 from app.api.deps import PrincipalDep, SessionDep, client_ip
 from app.core.exceptions import ValidationFailedError
@@ -32,6 +33,7 @@ def _serialise_run(run) -> RunOut:  # noqa: ANN001
         ambient_temp_c=str(run.ambient_temp_c) if run.ambient_temp_c is not None else None,
         ambient_humidity=str(run.ambient_humidity) if run.ambient_humidity is not None else None,
         certificate_hash=run.certificate_hash,
+        shared_at=run.shared_at,
         is_locked=run.is_locked,
         revision=run.revision,
         started_at=run.started_at,
@@ -167,6 +169,45 @@ async def approve_run(
     await session.commit()
     await session.refresh(run)
     return ok(_serialise_run(run).model_dump(mode="json"))
+
+
+class ShareCertificateRequest(BaseModel):
+    department_id: uuid.UUID
+    note: str | None = Field(default=None, max_length=500)
+
+
+@router.get("/{run_id}/certificate/shares", summary="الأقسام التي شوركت معها الشهادة")
+async def certificate_shares(run_id: uuid.UUID, session: SessionDep, principal: PrincipalDep):
+    from app.services.run_service import CertificateShareService
+
+    return ok(await CertificateShareService(session).shares(run_id=run_id, principal=principal))
+
+
+@router.post("/{run_id}/certificate/share", summary="مشاركة الشهادة الرسمية مع قسم آخر", status_code=201)
+async def share_certificate(
+    run_id: uuid.UUID,
+    payload: ShareCertificateRequest,
+    request: Request,
+    session: SessionDep,
+    principal: PrincipalDep,
+):
+    """Publish an **approved** certificate to another department.
+
+    Prepared now, configurable later: the recipient list is whatever ``lab_departments``
+    holds, so a real target can be switched on without a schema change. The gate is the same
+    one the official PDF uses — approval first — and the act is audited.
+    """
+    from app.services.run_service import CertificateShareService
+
+    result = await CertificateShareService(session).share(
+        run_id=run_id,
+        department_id=payload.department_id,
+        principal=principal,
+        note=payload.note,
+        ip=client_ip(request),
+    )
+    await session.commit()
+    return ok(result)
 
 
 @router.get("", summary="قائمة التشغيلات")

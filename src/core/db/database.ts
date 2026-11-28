@@ -45,7 +45,6 @@ export class SbdmaDatabase extends Dexie {
   runs!: Table<RunRecord, string>;
   tickets!: Table<MaintenanceTicket, string>;
   audit!: Table<AuditEntry, number>;
-  users!: Table<UserAccount, string>;
   limitOverrides!: Table<LimitOverrideRow, string>;
   settings!: Table<SettingsRow, string>;
 
@@ -58,10 +57,25 @@ export class SbdmaDatabase extends Dexie {
       runs: 'id, executionCode, instrumentId, overallStatus, startedAt, analyst, isLocked',
       tickets: 'id, instrumentId, status, component, reportedAt',
       audit: '++id, at, actor, entity, entityId, module, action',
-      users: 'id, username, role, departmentCode',
       limitOverrides: 'id, testCode, sourceType, approvalStatus',
       settings: 'key',
     });
+
+    /**
+     * Version 2 — the browser stops keeping a copy of the *identity* register.
+     *
+     * `users` used to be seeded here with build-time demo rows. That table was a second,
+     * unversioned copy of an identity register — the last thing a Part 11 system should keep
+     * twice and the first thing that breaks when `UserAccount` changes, which is exactly
+     * what happened: the Control Center crashed reading it ("a client-side exception has
+     * occurred"), and the demo rows also shadowed the real accounts (an analyst saw "0
+     * instruments" because the register it rendered was the browser's, not the server's).
+     *
+     * Declaring the store as `null` deletes it on the next visit. Nothing is lost: the
+     * server is the register, `GET /users` is how the screen reads it, and every other
+     * store here is untouched.
+     */
+    this.version(2).stores({ users: null });
   }
 }
 

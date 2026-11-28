@@ -18,6 +18,24 @@ class LoginRequest(BaseModel):
         return v.strip().lower()
 
 
+class SignInAsRequest(BaseModel):
+    """Re-authenticate as another account, to reach a screen only it can reach.
+
+    The administrator's own password and second factor are required — this is not a
+    privilege escalation, it is a *switch* that keeps a record of who did it.
+    """
+
+    username: str = Field(min_length=3, max_length=64)
+    password: str = Field(min_length=1, max_length=256)
+    totp_code: str | None = Field(default=None, max_length=8)
+    reason: str = Field(min_length=8, max_length=500)
+
+    @field_validator("username")
+    @classmethod
+    def _normalise(cls, v: str) -> str:
+        return v.strip().lower()
+
+
 class TokenPair(BaseModel):
     access_token: str
     token_type: str = "bearer"

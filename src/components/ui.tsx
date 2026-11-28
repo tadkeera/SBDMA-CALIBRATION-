@@ -1,5 +1,7 @@
 'use client';
 
+import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import type { Status } from '@/core/types';
 import { useApp } from './AppProvider';
@@ -323,6 +325,38 @@ export function Field({ label, hint, children }: { label: string; hint?: string;
           {hint}
         </p>
       )}
+    </div>
+  );
+}
+
+/* ------------------------------- redirect -------------------------------- */
+
+/**
+ * A holding screen for a client-side route move.
+ *
+ * Used by `Shell` for the forced password change: the redirect is issued in an effect (the
+ * router cannot be pushed during render), so the component renders an honest "you are being
+ * moved" panel rather than a flash of the dashboard the account may not use yet.
+ */
+export function Redirect({ to, title, detail }: { to: string; title: string; detail?: string }) {
+  const { t } = useApp();
+  const router = useRouter();
+  useEffect(() => {
+    router.replace(to);
+  }, [router, to]);
+  return (
+    <div className="flex min-h-screen items-center justify-center p-6">
+      <div className="max-w-sm space-y-1 text-center">
+        <p className="text-[13px] font-bold">{t(title, title)}</p>
+        {detail && (
+          <p className="text-[11.5px]" style={{ color: 'var(--text-muted)' }}>
+            {detail}
+          </p>
+        )}
+        <Link className="mt-2 inline-block text-[11.5px] underline" href={to}>
+          {t('متابعة', 'Continue')}
+        </Link>
+      </div>
     </div>
   );
 }

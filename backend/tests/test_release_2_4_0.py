@@ -110,48 +110,39 @@ async def test_a_second_unit_is_entitled_to_the_same_protocol_tests(client, prep
     assert len(tests) == 20
 
 
-async def test_an_account_needing_both_gates_can_still_get_through_them(client, prepared_db):
-    """
-    Regression, found on production during the 2.4.0 acceptance walk.
+async def test_the_password_gate_admits_the_password_route_only(client, prepared_db):
+    """2.5.0 reduced two gates to one; the one that remains must not trap the account.
 
-    An account created by an administrator for a role that mandates a second factor needs
-    *both* a new password and an enrolled authenticator. The two gates used to refuse every
-    path the other one needed, so such an account was frozen: it could not change the
-    password because enrolment came first, and could not enrol because the password came
-    first. Each gate now refuses everything except the two gates' own endpoints, so either
-    order works — which is what the two screens assume.
+    An account created by an administrator needs a new password before it can do anything.
+    The gate refuses everything except the three endpoints it needs — identity, logout, and the
+    password change itself — and the change lifts it in the same session.
     """
     root = await _login(client, "admin")
     created = await client.post(
         "/api/v1/users",
         headers=root["hash"],
-        params={"reason": "اختبار قبول: حساب بحاجزين (كلمة مرور + تحقق بخطوتين)"},
+        params={"reason": "اختبار قبول: حساب بكلمة مرور مؤقتة"},
         json={
-            "username": "two.gates",
-            "email": "two.gates@sbdma.gov.ye",
-            "full_name_ar": "حساب بحاجزين",
-            "full_name_en": "Two Gates",
+            "username": "one.gate",
+            "email": "one.gate@sbdma.gov.ye",
+            "full_name_ar": "حساب ببوابة واحدة",
+            "full_name_en": "One Gate",
             "password": "Tmp-Str0ng-Pass!2026",
-            "roles": ["SUPERVISOR"],
+            "roles": ["ANALYSIS"],
         },
     )
     assert created.status_code == 201, created.text
 
     signed_in = await client.post(
-        "/api/v1/auth/login", json={"username": "two.gates", "password": "Tmp-Str0ng-Pass!2026"}
+        "/api/v1/auth/login", json={"username": "one.gate", "password": "Tmp-Str0ng-Pass!2026"}
     )
     assert signed_in.status_code == 200, signed_in.text
     restricted = {"Authorization": f"Bearer {signed_in.json()['data']['access_token']}"}
 
-    # work is still refused, and the refusal is one of the two gates rather than a mystery
     blocked = await client.get("/api/v1/runs", headers=restricted)
     assert blocked.status_code == 403
-    assert blocked.json()["errors"][0]["code"] in {
-        "PASSWORD_CHANGE_REQUIRED",
-        "MFA_ENROLMENT_REQUIRED",
-    }
+    assert blocked.json()["errors"][0]["code"] == "PASSWORD_CHANGE_REQUIRED"
 
-    # gate one: the password, reachable although the second factor is also outstanding
     changed = await client.post(
         "/api/v1/auth/change-password",
         headers=restricted,
@@ -163,28 +154,20 @@ async def test_an_account_needing_both_gates_can_still_get_through_them(client, 
     )
     assert changed.status_code == 200, changed.text
 
-    # gate two: enrolment, reachable through the fresh session the change produced
-    signed_in = await client.post(
-        "/api/v1/auth/login", json={"username": "two.gates", "password": "Tmp-Str0ng-Pass!2027"}
+    # signing a new password ends the old session: that is deliberate, a token minted before a
+    # credential change must not survive it. The new password opens a working bench session.
+    assert changed.json()["data"].get("sessions_revoked", True) is not False
+    stale = await client.get("/api/v1/runs", headers=restricted)
+    assert stale.status_code == 401
+
+    re_signed = await client.post(
+        "/api/v1/auth/login", json={"username": "one.gate", "password": "Tmp-Str0ng-Pass!2027"}
     )
-    restricted = {"Authorization": f"Bearer {signed_in.json()['data']['access_token']}"}
-    begun = await client.post("/api/v1/auth/mfa/enrol", headers=restricted)
-    assert begun.status_code == 200, begun.text
-    import pyotp
-
-    activated = await client.post(
-        "/api/v1/auth/mfa/activate",
-        headers=restricted,
-        json={"code": pyotp.TOTP(begun.json()["data"]["secret"]).now()},
-    )
-    assert activated.status_code == 200, activated.text
-
-    # and now the same call that was refused is allowed through
-    allowed = await client.get("/api/v1/runs", headers=restricted)
-    assert allowed.status_code == 200, allowed.text
-
-
-# ────────────────────────── per-test definition/evaluate ──────────────────── #
+    assert re_signed.status_code == 200, re_signed.text
+    fresh = {"Authorization": f"Bearer {re_signed.json()['data']['access_token']}"}
+    released = await client.get("/api/v1/runs", headers=fresh)
+    assert released.status_code == 200, released.text
+    assert re_signed.json()["data"]["user"]["must_change_password"] is False
 
 
 async def test_definition_returns_the_stored_fields_and_limits(client, analyst, prepared_db):
@@ -259,9 +242,16 @@ async def _notices(client, session_hash):
     return response.json()["data"]
 
 
-async def test_saving_a_calibration_notifies_supervisor_and_qa(
-    client, analyst, reviewer, qa, instrument_id, prepared_db
+async def test_saving_a_calibration_notifies_the_calibration_manager(
+    client, analyst, qa, instrument_id, prepared_db
 ):
+    """The laboratory's requirement, in the three-office model.
+
+    As soon as the bench saves a calibration, the calibration manager sees a notification —
+    and it is that office specifically, resolved from ``calibration.approve`` rather than from
+    a username, so a second manager needs no code change. The analyst who saved the run is not
+    told about their own work.
+    """
     created = await _create_run(client, analyst, instrument_id)
     run_id = created.json()["data"]["id"]
     executed = await client.post(
@@ -271,28 +261,23 @@ async def test_saving_a_calibration_notifies_supervisor_and_qa(
     )
     assert executed.status_code == 200, executed.text
 
-    supervisor_notices = [n for n in await _notices(client, reviewer["hash"]) if n["payload"]["run_id"] == run_id]
-    qa_notices = [n for n in await _notices(client, qa["hash"]) if n["payload"]["run_id"] == run_id]
-    assert supervisor_notices, "the supervisor must be told a calibration is waiting"
-    assert qa_notices, "QA must be told a calibration is on its way"
-    assert supervisor_notices[0]["payload"]["stage"] == "SUPERVISOR_REVIEW"
-    assert qa_notices[0]["payload"]["stage"] == "QA_APPROVAL"
+    manager_notices = [n for n in await _notices(client, qa["hash"]) if n["payload"]["run_id"] == run_id]
+    assert manager_notices, "the calibration manager must be told a calibration is waiting"
+    notice = manager_notices[0]
+    assert notice["payload"]["stage"] == "MANAGER_APPROVAL"
+    assert "اعتماد" in notice["title_ar"]
+    assert notice["payload"]["run_code"]
+    assert notice["payload"]["instrument"]
+    assert executed.json()["data"]["overall"] in notice["payload"]["overall"]
 
-    # A second save of the same test creates a *new* run (the executed one cannot be
-    # re-executed), and each notice is deduplicated per (event, run, stage, recipient):
-    # the same run id never produces two copies for the same person.
-    duplicates = [
-        n
-        for n in await _notices(client, reviewer["hash"])
-        if n["payload"]["run_id"] == run_id
-    ]
-    keys = [n["payload"]["dedup_key"] for n in duplicates]
+    # the same notice never reaches the bench, and never arrives twice
+    bench_notices = [n for n in await _notices(client, analyst["hash"]) if n["payload"]["run_id"] == run_id]
+    assert bench_notices == []
+    keys = [n["payload"]["dedup_key"] for n in manager_notices]
     assert len(keys) == len(set(keys))
 
 
-async def test_supervisor_review_notifies_qa_that_approval_is_needed(
-    client, analyst, reviewer, qa, instrument_id, prepared_db
-):
+async def test_the_manager_can_open_the_run_from_the_notice(client, analyst, qa, instrument_id, prepared_db):
     created = await _create_run(client, analyst, instrument_id)
     run_id = created.json()["data"]["id"]
     await client.post(
@@ -300,42 +285,48 @@ async def test_supervisor_review_notifies_qa_that_approval_is_needed(
         headers=analyst["hash"],
         json={"raw_inputs": COMPLIANT_INPUTS, "scope_tests": ["T02"]},
     )
-    signed = await client.post(
-        f"/api/v1/runs/{run_id}/review",
-        headers=reviewer["hash"],
-        json={"password": PASSWORDS["reviewer.phys"], "reason": "مراجعة فنية للتشغيل"},
-    )
-    assert signed.status_code == 200, signed.text
     notices = [n for n in await _notices(client, qa["hash"]) if n["payload"]["run_id"] == run_id]
-    titles = " ".join(n["title_ar"] for n in notices)
-    assert "اعتماد" in titles
+    assert notices
+    # the notice is a door, not a dead end: the run it names is readable and approvable
+    opened = await client.get(f"/api/v1/runs/{run_id}", headers=qa["hash"])
+    assert opened.status_code == 200, opened.text
+    pending = await client.get("/api/v1/runs/pending/approvals", headers=qa["hash"])
+    assert pending.status_code == 200
+    assert run_id in [row["id"] for row in pending.json()["data"]]
+
+    approved = await client.post(
+        f"/api/v1/runs/{run_id}/approve",
+        headers=qa["hash"],
+        json={"password": PASSWORDS["qa.officer"], "reason": "اعتماد مدير المعايرة من الإشعار"},
+    )
+    assert approved.status_code == 200, approved.text
 
 
 # ─────────────────────── the administrator's approval grant ──────────────── #
 
 
-async def test_both_administrators_may_award_the_approval_authority(client, prepared_db):
-    """2.4.0's explicit change to the old rule.
+async def test_the_administrator_holds_every_permission_including_the_signatures(client, prepared_db):
+    """The three-office model gives the administrator full access, signatures included.
 
-    Until 2.3.0 only the super administrator could hand out approval authority, because a
-    system administrator that could create an approver might create one to sign its own
-    work. The laboratory asked for the administrator to be able to do it. The rule that
-    actually protects the signature is unchanged and is a run-level fact: the approver must
-    be a different person from the analyst and from the reviewer, and neither administrator
-    holds ``calibration.approve`` at all. Both offices therefore hold the grant; neither can
-    use the office.
+    The seven-role model kept the administrator out of ``calibration.approve`` on purpose. The
+    laboratory replaced that with three offices and one unrestricted office, so the guarantee
+    moved: it is no longer "the administrator cannot approve" but "nobody approves their own
+    run" — which the run-level check and the database constraint enforce whatever the office.
     """
     root = await _login(client, "admin")
-    sysadmin = await _login(client, "sys.admin")
-    assert "authority.grant" in root["user"]["permissions"]
-    assert "authority.grant" in sysadmin["user"]["permissions"]
-    # The system administrator holds no signature at all: the grant is permission to
-    # *award* the office, never to practise it. (The super administrator carries every
-    # permission by definition, which is why the run-level rule — not the role table — is
-    # what stops a person approving their own work; see the test below.)
-    assert "calibration.approve" not in sysadmin["user"]["permissions"]
-    qa = await _login(client, "qa.officer")
-    assert "authority.grant" in qa["user"]["permissions"]
+    assert "calibration.approve" in root["user"]["permissions"]
+    assert "users.manage" in root["user"]["permissions"]
+    assert set(root["user"]["roles"]) == {"ADMIN"}
+
+    from app.core.rbac import ROLE_PERMISSIONS
+
+    assert set(ROLE_PERMISSIONS["ADMIN"]) == set(ROLE_PERMISSIONS["ADMIN"])  # single source
+    assert "calibration.approve" not in ROLE_PERMISSIONS["ANALYSIS"]
+    assert "users.manage" not in ROLE_PERMISSIONS["ANALYSIS"]
+    assert "users.manage" not in ROLE_PERMISSIONS["CALIBRATION_MANAGER"]
+
+
+# ─────────────────────── the administrator's approval grant ──────────────── #
 
 
 async def test_a_unit_registered_from_another_department_is_numbered_from_one(

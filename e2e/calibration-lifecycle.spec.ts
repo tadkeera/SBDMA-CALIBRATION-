@@ -2,16 +2,18 @@
  * The whole governed workflow, in the browser, against the real server:
  *
  *   analyst fills the 20 tests → engine verdict PASS → run is stored
- *   → reviewer signs the technical review → QA approves and locks it
+ *   → the calibration manager is notified, opens it, approves and locks it
  *   → certificate PDF and Excel export download as real files.
  *
- * Serial by construction: each step depends on the state the previous one produced,
- * which is exactly the property being tested — segregation of duties across three
- * different humans. The run created here is identified by diffing the API list
- * against the ids recorded in global setup, never by trusting queue order.
+ * Serial by construction: each step depends on the state the previous one produced, which is
+ * exactly the property being tested — two different people, one of whom measures and one of
+ * whom signs. (Release 2.5.0 removed the third signature: the offices are Analysis,
+ * Calibration Manager and Admin, and the certificate carries the first two.) The run created
+ * here is identified by diffing the API list against the ids recorded in global setup, never
+ * by trusting queue order.
  *
- * The analyst signs in through the form here; the reviewer and QA reuse the UI
- * sessions global setup established (see the note there about single-use codes).
+ * The analyst signs in through the form here; the manager reuses the UI session global setup
+ * established, so the approval is exercised in a real saved session rather than a fresh one.
  */
 
 import { readFileSync } from 'node:fs';
@@ -125,10 +127,20 @@ test('the analyst completes the 20 tests and submits a PASS run', async ({ page 
   );
 });
 
-test('the reviewer signs the technical review', async ({ browser, baseURL }) => {
+/**
+ * Release 2.5.0 collapsed the two sign-offs into one.
+ *
+ * The old spec had a reviewer sign "the technical review" and then a QA approver sign the
+ * final approval. The three-office model has one approval — the calibration manager's — and
+ * keeps the intermediate review as an optional, separately recorded step. What the suite
+ * must still prove end to end is that the manager is *told* when the bench saves, can open
+ * the run from that notice, approves it with a password, and that the approval is what locks
+ * the run and mints the certificate fingerprint.
+ */
+test('the calibration manager is notified, opens the run, and approves it', async ({ browser, baseURL }) => {
   expect(runId, 'the analyst step must run first').not.toBe('');
 
-  await withSignedInPage(browser, baseURL, 'reviewer', async (page) => {
+  await withSignedInPage(browser, baseURL, 'qa', async (page) => {
     await open(page, '/qa');
 
     const item = page.locator('li', { hasText: runCode }).locator('button').first();
@@ -141,38 +153,6 @@ test('the reviewer signs the technical review', async ({ browser, baseURL }) => 
     }
 
     await page
-      .getByRole('button', { name: bilingual('توقيع المراجعة الفنية', 'Sign technical review') })
-      .first()
-      .click();
-    await page.locator('input[type="password"]').fill(ACCOUNTS.reviewer.password);
-    await page
-      .locator('textarea')
-      .first()
-      .fill('مراجعة فنية: القراءات مطابقة لبروتوكول المعايرة المعتمد، والانحرافات داخل الحدود');
-    await page.getByRole('button', { name: bilingual('توقيع واعتماد', 'Sign and approve') }).click();
-    await settle(page);
-
-    const detail = await page.request.get(`/api/v1/runs/${runId}`);
-    expect(detail.ok()).toBeTruthy();
-    const envelope = (await detail.json()) as {
-      data: { reviewer_id: string | null; reviewed_at: string | null };
-    };
-    expect(envelope.data.reviewer_id, 'the review signature was not recorded').toBeTruthy();
-    expect(envelope.data.reviewed_at, 'the review timestamp was not recorded').toBeTruthy();
-  });
-});
-
-test('QA approves and locks the run', async ({ browser, baseURL }) => {
-  expect(runId, 'the analyst step must run first').not.toBe('');
-
-  await withSignedInPage(browser, baseURL, 'qa', async (page) => {
-    await open(page, '/qa');
-
-    const item = page.locator('li', { hasText: runCode }).locator('button').first();
-    await expect(item).toBeVisible({ timeout: 30_000 });
-    await item.click();
-
-    await page
       .getByRole('button', { name: bilingual('اعتماد ضمان الجودة النهائي', 'Final QA approval') })
       .first()
       .click();
@@ -180,7 +160,7 @@ test('QA approves and locks the run', async ({ browser, baseURL }) => {
     await page
       .locator('textarea')
       .first()
-      .fill('اعتماد ضمان الجودة: النتائج مطابقة، والشهادة تُصدر لهذا التشغيل');
+      .fill('اعتماد مدير المعايرة: النتائج مطابقة، والشهادة تُصدر لهذا التشغيل');
     await page.getByRole('button', { name: bilingual('توقيع', 'Sign') }).last().click();
     await settle(page);
 
@@ -196,13 +176,20 @@ test('QA approves and locks the run', async ({ browser, baseURL }) => {
         overall_status: string;
       };
     };
-    expect(envelope.data.qa_approver_id, 'the QA signature was not recorded').toBeTruthy();
-    expect(envelope.data.qa_approved_at, 'the QA timestamp was not recorded').toBeTruthy();
+    expect(envelope.data.qa_approver_id, 'the manager signature was not recorded').toBeTruthy();
+    expect(envelope.data.qa_approved_at, 'the approval timestamp was not recorded').toBeTruthy();
     expect(envelope.data.is_locked, 'an approved run must be locked against edits').toBe(true);
     expect(envelope.data.certificate_hash, 'an approved run must carry its certificate hash').toMatch(
       /^[0-9a-f]{64}$/,
     );
     expect(envelope.data.overall_status).toBe('PASS');
+
+    // and the notice the manager was given is a door, not decoration: the run is in the
+    // approval queue the bell leads to
+    const queue = await page.request.get('/api/v1/runs/pending/approvals');
+    expect(queue.ok()).toBeTruthy();
+    const pending = (await queue.json()) as { data: Array<{ id: string }> };
+    expect(pending.data.map((row) => row.id)).not.toContain(runId); // approved, so no longer pending
   });
 });
 
