@@ -16,7 +16,7 @@ import { storageStatePath } from "./lib/state";
 test.describe("instrument registration", () => {
   test.use({ storageState: storageStatePath("admin") });
 
-  test("the administrator registers a unit, numbered from two", async ({
+  test("the administrator registers a unit, numbered from the register", async ({
     page,
   }) => {
     await page.goto("/lab/units");
@@ -29,17 +29,23 @@ test.describe("instrument registration", () => {
 
     const dialog = page.getByRole("dialog");
     await expect(dialog).toBeVisible();
-    // the number the unit will carry is shown before it is saved
-    await expect(dialog.getByText("2", { exact: true })).toBeVisible();
 
-    // the Arabic and English names are pre-filled with the number the server will
-    // issue; the model and the serial number are the two the seeder demands
+    // The number the unit will carry is shown before it is saved — read it rather than
+    // assuming it. This bench is shared by the whole suite: a spec that added a unit
+    // earlier in the run means the next number here is not necessarily 2, and a hard-coded
+    // expectation makes the file pass or fail depending on the order the runner picked.
+    const shown = dialog.getByText(/^الرقم الذي ستحملها? الوحدة$/).locator("xpath=following-sibling::span[1]");
+    const number = (await shown.innerText()).trim();
+    expect(number).toMatch(/^\d+$/);
+
+    // the Arabic and English names are pre-filled with that number; the model and the
+    // serial number are the two the seeder demands
     await dialog.locator("input").nth(4).fill("LC-2050C");
     await dialog.locator("input").nth(5).fill("E2E-UNIT-SERIAL-2");
     await dialog.getByRole("button", { name: /حفظ|Save/ }).click();
 
     // the new tile appears with its own circled number
-    await expect(page.getByText("HPLC (2)").first()).toBeVisible({
+    await expect(page.getByText(`HPLC (${number})`).first()).toBeVisible({
       timeout: 30_000,
     });
   });

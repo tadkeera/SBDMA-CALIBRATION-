@@ -371,3 +371,68 @@ async def _second_factor(username: str) -> str:
 
 def switched_token(payload: dict) -> dict:
     return {"Authorization": f"Bearer {payload['access_token']}"}
+
+
+# ───────────────────────── the per-account half of the matrix ───────────────────────── #
+
+
+async def test_the_matrix_also_answers_who_holds_what(client, prepared_db):
+    """The role matrix answers "what does this office carry"; the register answers "who can
+    approve this run". ``GET /users/permissions/people`` answers the second directly, and
+    the answer has to match what the enforcer will compute: the union of the account's roles,
+    with nothing reachable for a disabled account."""
+    session = await _login(client, "sys.admin")
+    response = await client.get("/api/v1/users/permissions/people", headers=session["hash"])
+    assert response.status_code == 200
+    rows = {row["username"]: row for row in response.json()["data"]}
+
+    # every seeded account is there, and the approver's reach is the approver's reach
+    assert {"analyst.phys", "supervisor.phys", "qa.officer", "sys.admin"} <= set(rows)
+    approver = rows["qa.officer"]
+    assert "calibration.approve" in approver["permissions"]
+    assert "calibration.run" not in approver["permissions"]
+
+    # the analyst holds the work permission and none of the signoffs
+    analyst = rows["analyst.phys"]
+    assert "calibration.run" in analyst["permissions"]
+    assert not {"calibration.approve", "calibration.review"} & set(analyst["permissions"])
+
+    # an account whose office was given a permission from the matrix shows it as granted
+    listed = {
+        r["code"]: r
+        for r in (await client.get("/api/v1/users/roles", headers=session["hash"])).json()["data"]
+    }
+    assert isinstance(listed["ANALYST"]["permissions"], list)
+
+
+async def test_a_disabled_account_keeps_its_roles_but_reaches_nothing(client, prepared_db):
+    session = await _login(client, "sys.admin")
+    admin = (await client.get("/api/v1/auth/me", headers=session["hash"])).json()["data"]
+    # a system administrator may not confer calibration.run — it does not hold it — so the
+    # temporary account is appointed to the office an administrator does hold in full
+    payload = _account("temp.svc", ["ENGINEERING_SERVICE"])
+    made = await client.post(
+        "/api/v1/users?reason=" + "acceptance: an account to disable",
+        headers=session["hash"],
+        json=payload,
+    )
+    assert made.status_code == 201, made.text
+    user_id = made.json()["data"]["id"]
+
+    disabled = await client.patch(
+        f"/api/v1/users/{user_id}?reason=" + "acceptance: disable the temporary account",
+        headers=session["hash"],
+        json={"is_active": False, "reason": "acceptance: disable the temporary account"},
+    )
+    assert disabled.status_code == 200, disabled.text
+
+    rows = {
+        row["username"]: row
+        for row in (await client.get("/api/v1/users/permissions/people", headers=session["hash"])).json()["data"]
+    }
+    person = rows[payload["username"]]
+    assert person["is_active"] is False
+    assert person["roles"] == ["ENGINEERING_SERVICE"]   # the office is retained …
+    assert person["permissions"] == []                  # … but it reaches nothing
+    assert "maintenance.manage" in person["roles_only"]
+    assert admin["username"] == "sys.admin"

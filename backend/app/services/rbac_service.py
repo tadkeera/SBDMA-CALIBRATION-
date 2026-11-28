@@ -95,6 +95,60 @@ class RbacService:
             )
         return out
 
+    async def people(self, principal: Principal) -> list[dict]:
+        """Every account with the permissions its roles give it — the «or» of the matrix.
+
+        The laboratory asked to see the grants per role *and per user*: a role list answers
+        "who may approve calibrations"? only if you then go and read the register. Each row
+        here carries the union of the permission sets of the account's roles, which is
+        exactly what ``Principal.permissions`` will be at its next request, plus the source
+        of each one (``baseline`` = the deployed policy, ``granted`` = added from the matrix).
+        """
+        from app.models.rbac import User, UserRole
+
+        roles = (await self.session.execute(select(Role))).scalars().all()
+        stored: dict[str, set[str]] = {}
+        for row in (await self.session.execute(select(RolePermission))).scalars().all():
+            stored.setdefault(row.role_code, set()).add(row.permission_code)
+        effective: dict[str, set[str]] = {}
+        granted: dict[str, set[str]] = {}
+        for role in roles:
+            baseline = set(ROLE_PERMISSIONS.get(role.code, ()))
+            effective[role.code] = stored.get(role.code, set()) | baseline
+            granted[role.code] = stored.get(role.code, set()) - baseline
+
+        links: dict[str, list[str]] = {}
+        for row in (await self.session.execute(select(UserRole))).scalars().all():
+            links.setdefault(row.user_id, []).append(row.role_code)
+        users = (
+            await self.session.execute(select(User).order_by(User.username))
+        ).scalars().all()
+
+        out: list[dict] = []
+        for user in users:
+            codes = sorted(links.get(user.id, []))
+            permissions: set[str] = set()
+            extra: set[str] = set()
+            for code in codes:
+                permissions |= effective.get(code, set())
+                extra |= granted.get(code, set())
+            out.append(
+                {
+                    "id": user.id,
+                    "username": user.username,
+                    "full_name_ar": getattr(user, "full_name_ar", None) or user.username,
+                    "full_name_en": getattr(user, "full_name_en", None) or user.username,
+                    "department_id": user.department_id,
+                    "roles": codes,
+                    "is_active": user.is_active,
+                    # a disabled account keeps its roles but can act on nothing
+                    "permissions": sorted(permissions) if user.is_active else [],
+                    "roles_only": sorted(permissions),
+                    "granted": sorted(extra),
+                }
+            )
+        return out
+
     # ───────────────────────────────── writes ─────────────────────────────── #
 
     def _assert_may_edit(self, principal: Principal, role_code: str) -> None:

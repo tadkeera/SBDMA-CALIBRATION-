@@ -74,6 +74,22 @@ async def permission_matrix(session: SessionDep, principal: PrincipalDep):
     return ok({"permissions": await service.catalogue(), "roles": await service.matrix()})
 
 
+@router.get("/permissions/people", summary="صلاحيات كل حساب كما سيراها في طلبه القادم")
+async def permission_people(session: SessionDep, principal: PrincipalDep):
+    """Who holds what — the per-user half of the matrix.
+
+    The role matrix answers "what does this office carry"; the laboratory also asked to see
+    the grants per *account*, because the question in practice is "who can approve this run"
+    and a role list only answers it after a second lookup. The permission list returned for
+    each account is the union of its roles' effective sets — the same thing the enforcer
+    computes — and a disabled account is shown with its roles but no reachable permission.
+    """
+    from app.services.rbac_service import RbacService
+
+    principal.require("settings.manage")
+    return ok(await RbacService(session).people(principal))
+
+
 @router.put("/roles/{role_code}/permissions", summary="تحديد صلاحيات دور")
 async def set_role_permissions(
     role_code: str,

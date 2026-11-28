@@ -579,6 +579,23 @@ export interface ServerPermissionMatrix {
   roles: ServerRoleMatrix[];
 }
 
+/** One account and the permissions its roles give it. */
+export interface ServerPersonPermissions {
+  id: string;
+  username: string;
+  full_name_ar: string;
+  full_name_en: string;
+  department_id: string | null;
+  roles: string[];
+  is_active: boolean;
+  /** what a request from this account gets today — empty for a disabled account */
+  permissions: string[];
+  /** the same list regardless of whether the account is enabled */
+  roles_only: string[];
+  /** the ones added from the matrix on top of the deployed policy */
+  granted: string[];
+}
+
 export interface ServerTestStatus {
   test_code: string;
   name_ar: string;
@@ -985,6 +1002,8 @@ export const api = {
   ),
   /** The whole role → permission matrix, and the catalogue of permissions. */
   permissionMatrix: () => request<ServerPermissionMatrix>('/users/permissions'),
+  /** every account with the permissions its roles give it; a disabled account reaches none */
+  permissionPeople: () => request<ServerPersonPermissions[]>('/users/permissions/people'),
   /**
    * Replace one role's permission list. The reason is mandatory and lands in the audit
    * chain: a permission is a control, not a preference.

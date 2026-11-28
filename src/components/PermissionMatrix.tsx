@@ -20,7 +20,18 @@
  */
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { AlertTriangle, CheckCheck, Loader2, Lock, RefreshCw, Save, ShieldCheck, Undo2 } from 'lucide-react';
+import {
+  AlertTriangle,
+  CheckCheck,
+  Loader2,
+  Lock,
+  RefreshCw,
+  Save,
+  Search,
+  ShieldCheck,
+  Undo2,
+  Users,
+} from 'lucide-react';
 
 import { useApp } from '@/components/AppProvider';
 import { Card, EmptyState, Metric, Skeleton } from '@/components/ui';
@@ -29,6 +40,7 @@ import {
   api,
   type ServerPermission,
   type ServerPermissionMatrix,
+  type ServerPersonPermissions,
   type ServerRoleMatrix,
 } from '@/core/api/client';
 
@@ -49,6 +61,44 @@ const GROUP_LABELS: Record<string, { ar: string; en: string }> = {
 };
 
 export function PermissionMatrix() {
+  const { t, lang } = useApp();
+  const [view, setView] = useState<'roles' | 'people'>('roles');
+
+  return (
+    <div className="space-y-3">
+      <div className="flex items-center gap-1.5">
+        {(
+          [
+            ['roles', t('الأدوار', 'Roles'), ShieldCheck],
+            ['people', t('المستخدمون', 'People'), Users],
+          ] as const
+        ).map(([key, text, Icon]) => (
+          <button
+            key={key}
+            onClick={() => setView(key)}
+            className="btn"
+            style={{
+              background: view === key ? 'var(--brand)' : 'var(--surface-2)',
+              color: view === key ? '#fff' : 'var(--text)',
+              border: '1px solid var(--border)',
+            }}
+          >
+            <Icon size={14} /> {text}
+          </button>
+        ))}
+        <span className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+          {t(
+            'الصلاحيات نفسها من جهتين: ما يحمله الدور، وما يصل إليه الحساب',
+            'The same grants from both sides: what the role carries, what the account reaches',
+          )}
+        </span>
+      </div>
+      {view === 'roles' ? <RolesView /> : <PeopleView />}
+    </div>
+  );
+}
+
+function RolesView() {
   const { t, lang, notify } = useApp();
 
   const [matrix, setMatrix] = useState<ServerPermissionMatrix | null>(null);
@@ -336,6 +386,204 @@ export function PermissionMatrix() {
           </div>
         </Card>
       </div>
+    </div>
+  );
+}
+
+/**
+ * The per-account half: every account, the permissions its roles give it, and where each
+ * one came from. Read-only on purpose — a permission is granted to an office, not to a
+ * person; changing what one person may do means changing their roles, and that is the
+ * register's job (with its own audit entry), not a tick here.
+ */
+function PeopleView() {
+  const { t, lang } = useApp();
+  const [rows, setRows] = useState<ServerPersonPermissions[] | null>(null);
+  // the catalogue is the same one the role view lists: one request serves both, so a
+  // permission the screen shows for a role is the permission it shows for a person
+  const [catalogue, setCatalogue] = useState<ServerPermission[]>([]);
+  const [error, setError] = useState<string | null>(null);
+  const [query, setQuery] = useState('');
+  const [selected, setSelected] = useState<string>('');
+
+  const load = useCallback(async () => {
+    setError(null);
+    try {
+      const [data, matrix] = await Promise.all([api.permissionPeople(), api.permissionMatrix()]);
+      setRows(data);
+      setCatalogue(matrix.permissions);
+      setSelected((current) => current || data[0]?.id || '');
+    } catch (cause) {
+      setError(
+        cause instanceof ApiError
+          ? cause.text(lang)
+          : t('تعذر تحميل صلاحيات المستخدمين.', 'The per-user permissions could not be loaded.'),
+      );
+    }
+  }, [lang, t]);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  const filtered = useMemo(() => {
+    const needle = query.trim().toLowerCase();
+    const all = rows ?? [];
+    if (!needle) return all;
+    return all.filter((row) =>
+      [row.username, row.full_name_ar, row.full_name_en, ...row.roles]
+        .join(' ')
+        .toLowerCase()
+        .includes(needle),
+    );
+  }, [rows, query]);
+
+  const person = useMemo(
+    () => (rows ?? []).find((row) => row.id === selected),
+    [rows, selected],
+  );
+
+  if (error) {
+    return (
+      <Card>
+        <p className="flex items-start gap-2 text-[12px]" style={{ color: 'var(--fail)' }}>
+          <AlertTriangle size={14} className="mt-0.5 shrink-0" /> {error}
+        </p>
+        <button className="btn btn-ghost mt-3" onClick={() => void load()}>
+          <RefreshCw size={14} /> {t('إعادة المحاولة', 'Try again')}
+        </button>
+      </Card>
+    );
+  }
+
+  if (rows === null) return <Skeleton rows={8} />;
+
+  // a disabled account keeps its roles but reaches nothing, so it is shown as it is
+  const held = new Set(person?.permissions ?? []);
+
+  return (
+    <div className="grid gap-3 xl:grid-cols-[320px_1fr]">
+      <Card
+        title={t('الحسابات', 'Accounts')}
+        subtitle={t('اختر حساباً لعرض كل صلاحية يصل إليها', 'Pick an account to see every permission it reaches')}
+        dense
+      >
+        <div className="px-3 py-2">
+          <label className="relative block">
+            <Search size={13} className="absolute top-2.5 text-[color:var(--text-muted)]" style={{ insetInlineStart: 8 }} />
+            <input
+              className="input w-full text-[11.5px]"
+              style={{ paddingInlineStart: 26 }}
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+              placeholder={t('بحث بالاسم أو الدور…', 'Search by name or role…')}
+            />
+          </label>
+        </div>
+        <ul className="max-h-[560px] overflow-auto">
+          {filtered.map((row) => (
+            <li key={row.id}>
+              <button
+                onClick={() => setSelected(row.id)}
+                className="w-full border-b px-3 py-2 text-start"
+                style={{
+                  borderColor: 'var(--border)',
+                  background: selected === row.id ? 'var(--brand-soft)' : 'transparent',
+                }}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[12px] font-semibold">
+                    {lang === 'ar' ? row.full_name_ar : row.full_name_en}
+                  </span>
+                  <span className="font-mono text-[10px]" style={{ color: 'var(--text-muted)' }}>
+                    {row.permissions.length}
+                  </span>
+                </div>
+                <p className="font-mono text-[9.5px]" style={{ color: 'var(--text-muted)', direction: 'ltr' }}>
+                  {row.username} · {row.roles.join(', ') || '—'}
+                  {row.is_active ? '' : ` · ${lang === 'ar' ? 'معطَّل' : 'disabled'}`}
+                </p>
+              </button>
+            </li>
+          ))}
+          {filtered.length === 0 && (
+            <li className="px-3 py-4 text-[11.5px]" style={{ color: 'var(--text-muted)' }}>
+              {t('لا حساب يطابق البحث.', 'No account matches.')}
+            </li>
+          )}
+        </ul>
+      </Card>
+
+      <Card
+        title={
+          person
+            ? `${lang === 'ar' ? person.full_name_ar : person.full_name_en} — ${t('الصلاحيات', 'Permissions')}`
+            : t('الصلاحيات', 'Permissions')
+        }
+        subtitle={t(
+          'ما يصل إليه الحساب فعلاً: مجموع أدواره. الصلاحيات التي يمنحها البروتوكول المطبَّع معتمدة، وما أُضيف من المصفوفة معلَّم.',
+          'What the account actually reaches: the union of its roles. Policy permissions are marked, so is anything added from the matrix.',
+        )}
+        dense
+      >
+        {person && !person.is_active && (
+          <p
+            className="mx-3 mt-2 flex items-start gap-2 rounded-lg px-2 py-1.5 text-[11px]"
+            style={{ background: 'var(--surface-2)', border: '1px solid var(--border)', color: 'var(--text-muted)' }}
+          >
+            <AlertTriangle size={13} className="mt-0.5 shrink-0" />
+            {t(
+              'هذا الحساب معطَّل: يحتفظ بأدواره لكنه لا يصل إلى أي صلاحية حتى يُفعَّل من سجل المستخدمين.',
+              'This account is disabled: it keeps its roles but reaches no permission until it is enabled in the register.',
+            )}
+          </p>
+        )}
+        {!person ? (
+          <EmptyState title={t('لا حساب', 'No account')} detail={t('اختر حساباً من القائمة.', 'Pick an account.')} />
+        ) : (
+          <div className="grid gap-1 px-3 py-2 sm:grid-cols-2">
+            {catalogue.map((permission) => {
+              const yes = held.has(permission.code);
+              const added = person.granted.includes(permission.code);
+              return (
+                <div
+                  key={permission.code}
+                  className="flex items-start gap-2 rounded-lg px-2 py-1.5"
+                  style={{
+                    background: yes ? 'var(--brand-soft)' : 'var(--surface-2)',
+                    border: '1px solid var(--border)',
+                    opacity: yes ? 1 : 0.55,
+                  }}
+                >
+                  <span className="mt-0.5 shrink-0" aria-hidden>
+                    {yes ? (
+                      <CheckCheck size={13} style={{ color: 'var(--brand)' }} />
+                    ) : (
+                      <Lock size={12} style={{ color: 'var(--text-muted)' }} />
+                    )}
+                  </span>
+                  <span className="min-w-0">
+                    <span className="flex items-center gap-1 text-[11.5px] font-semibold">
+                      {lang === 'ar' ? permission.name_ar : permission.name_en}
+                      {permission.is_signature && (
+                        <ShieldCheck size={11} style={{ color: 'var(--brand)' }} aria-label={t('صلاحية توقيع', 'signature')} />
+                      )}
+                      {added && (
+                        <span className="rounded px-1 text-[9px]" style={{ background: 'var(--brand)', color: '#fff' }}>
+                          {t('مُضافة', 'added')}
+                        </span>
+                      )}
+                    </span>
+                    <span className="block font-mono text-[9.5px]" style={{ color: 'var(--text-muted)', direction: 'ltr' }}>
+                      {permission.code}
+                    </span>
+                  </span>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </Card>
     </div>
   );
 }

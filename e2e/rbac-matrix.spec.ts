@@ -66,3 +66,22 @@ test.describe("the Control Center's RBAC section", () => {
     await dialog.getByRole("button", { name: /إلغاء|Cancel/ }).first().click();
   });
 });
+
+test("shows the per-account grants as well as the per-role ones", async ({ page }) => {
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(String(error)));
+
+  await page.goto("/control", { waitUntil: "domcontentloaded" });
+  await page.getByRole("button", { name: SECTION }).first().click();
+  await expect(page.getByText("calibration.approve").first()).toBeVisible({ timeout: 30_000 });
+
+  await page.getByRole("button", { name: "المستخدمون", exact: true }).click();
+  await page.getByPlaceholder(/بحث بالاسم/).fill("analyst");
+  await page.waitForTimeout(2_500);
+
+  // the account is picked and its permissions are shown from the catalogue
+  await expect(page.getByText("analyst.phys").first()).toBeVisible({ timeout: 20_000 });
+  await page.getByText("analyst.phys").first().click();
+  await expect(page.getByText("calibration.run").first()).toBeVisible();
+  expect(errors).toEqual([]);
+});
