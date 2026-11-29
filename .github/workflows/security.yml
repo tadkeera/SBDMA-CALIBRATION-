@@ -47,8 +47,23 @@ jobs:
       - name: pip-audit (backend runtime requirements)
         run: |
           pip install --quiet pip-audit
-          # runtime only: a CVE in a test-only package cannot reach production
-          pip-audit -r backend/requirements.txt --strict --progress-spinner off
+          # Runtime only: a CVE in a test-only package cannot reach production.
+          #
+          # `--strict` stays on: every advisory fails the build unless it is named in
+          # .github/audit-allowlist.json with a reason it cannot be reached. That list is
+          # empty since 2.5.3 — the advisories this job reported were cleared by
+          # upgrading (starlette, python-multipart, fonttools) and by replacing
+          # python-jose with PyJWT, which also dropped python-ecdsa and its unfixable
+          # Minerva advisory out of the image. The mechanism stays so a future advisory
+          # with no fix gets a reviewed exception instead of a disabled gate.
+          ignored=$(python - <<'EOF'
+          import json, pathlib
+          data = json.loads(pathlib.Path(".github/audit-allowlist.json").read_text())
+          print(" ".join(f"--ignore-vuln {row['id']}" for row in data["ignored"]))
+          EOF
+          )
+          echo "audit exceptions: ${ignored:-none}"
+          pip-audit -r backend/requirements.txt --strict --progress-spinner off $ignored
       - uses: actions/setup-node@v4
         with:
           node-version: '20'
@@ -86,8 +101,14 @@ jobs:
     name: Backup + restore rehearsal
     runs-on: ubuntu-latest
     services:
+      # The drill dumps with the runner's client and restores into this server. The
+      # client on ubuntu-latest is PostgreSQL 17, so a 16 service asked a 17 archive to
+      # restore itself and pg_restore aborted at step 2 with "unrecognized configuration
+      # parameter transaction_timeout" — a preamble setting the older server never had.
+      # Production is PostgreSQL 17 (Supabase 17.12), so the rehearsal now runs on 17:
+      # a drill against a version the laboratory does not use rehearses the wrong restore.
       postgres:
-        image: postgres:16
+        image: postgres:17
         env:
           POSTGRES_USER: sbdma
           POSTGRES_PASSWORD: sbdma_dev_pw
@@ -110,7 +131,15 @@ jobs:
           cache: pip
           cache-dependency-path: backend/requirements*.txt
       - name: Install client + server tooling
-        run: sudo apt-get update -qq && sudo apt-get install -y -qq postgresql-client
+        # Pinned to the service's major version. `postgresql-client` on the runner
+        # tracks whatever Ubuntu ships (17 today, 18 next year), and an unpinned client
+        # is how this drill would break again the day the runner moves ahead of the
+        # service — with the same misleading error.
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq postgresql-client-17
+          pg_dump --version
+          pg_restore --version
       - name: Install the application (the drill verifies with its own verifier)
         working-directory: backend
         run: |

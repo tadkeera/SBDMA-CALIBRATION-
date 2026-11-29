@@ -185,9 +185,11 @@ def test_vercel_routes_the_api_before_the_catch_all() -> None:
 def test_vercel_cron_paths_exist_as_routes() -> None:
     """A cron entry pointing at a route that does not exist fails silently in
     production: Vercel calls the path, gets a 404, and nothing is reported."""
-    from app.main import app
+    # Starlette 1.x no longer flattens included routers into ``app.routes`` — read the
+    # tree, or this guard passes by finding no routes at all. See ``tests/routing.py``.
+    from tests.routing import route_paths
 
-    routes = {route.path for route in app.routes}
+    routes = route_paths()
     for cron in _vercel()["crons"]:
         assert cron["path"] in routes, f"cron {cron['path']} is not a route"
         assert len(cron["schedule"].split()) == 5, "expected a five-field cron expression"

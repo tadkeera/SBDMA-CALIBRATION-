@@ -1,0 +1,16 @@
+{
+  "$comment": [
+    "Advisories the dependency gate may ignore, each with a reason a reviewer can check.",
+    "",
+    "This list is EMPTY as of 2.5.3, and that is the point: every advisory the gate",
+    "reported was cleared by upgrading, not by ignoring. starlette, python-multipart and",
+    "fonttools were raised to their fix versions; python-jose was replaced with PyJWT,",
+    "which removed python-ecdsa (an unfixable Minerva advisory) from the image entirely.",
+    "",
+    "An entry here needs (a) no upstream fix exists, and (b) a reason the vulnerable",
+    "code cannot be reached. Anything with a fix version gets upgraded instead. Verify",
+    "before adding one: `pip-audit -r backend/requirements.txt` shows the Fix Versions",
+    "column, and the day a fix appears the entry is deleted and the pin raised."
+  ],
+  "ignored": []
+}

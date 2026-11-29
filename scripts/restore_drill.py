@@ -55,7 +55,7 @@ REQUIRED_TABLES = (
     "users",
     "calibration_runs",
     "calibration_test_results",
-    "audit_log",
+    "audit_logs",
     "calibration_protocols",
     "test_definitions",
     "acceptance_limits",
@@ -63,7 +63,7 @@ REQUIRED_TABLES = (
 )
 
 VERIFY_SNIPPET = r"""
-import asyncio, json, sys
+import asyncio, json, os, sys
 from sqlalchemy import func, select
 from app.core.database import SessionFactory
 from app.models.audit import AuditLog
@@ -74,20 +74,56 @@ from app.services.audit_service import AuditService
 
 TABLES = {
     "users": User,
-    "audit_log": AuditLog,
+    "audit_logs": AuditLog,
     "calibration_protocols": CalibrationProtocol,
     "stored_blobs": StoredBlob,
 }
 
+#: A rehearsal needs a chain to rehearse. CI seeds an empty database, so a drill that
+#: only verifies what is already there verifies nothing — it "passes" on zero rows, and
+#: the pre-2.5.3 version failed outright on an empty audit table instead. When the source
+#: has no audit entries this writes a short, fixed reference chain through the real
+#: service, so the hash verification exercises an actual chain on both sides.
+REFERENCE_CHAIN = (
+    ("DRILL_SEEDED_DEPARTMENT", "lab_department", "reference-for-restore-drill"),
+    ("DRILL_SEEDED_USER", "user", "reference-for-restore-drill"),
+    ("DRILL_SEEDED_PROTOCOL", "calibration_protocol", "reference-for-restore-drill"),
+)
+
+
+async def counts_for(session) -> dict[str, int]:
+    return {
+        name: int((await session.execute(select(func.count()).select_from(model))).scalar_one())
+        for name, model in TABLES.items()
+    }
+
+
 async def main() -> int:
+    seed_reference = os.environ.get("DRILL_SEED_REFERENCE_CHAIN") == "1"
     async with SessionFactory() as session:
-        counts = {}
-        for name, model in TABLES.items():
-            counts[name] = int(
-                (await session.execute(select(func.count()).select_from(model))).scalar_one()
-            )
+        before = await counts_for(session)
+        seeded = 0
+        if seed_reference and before["audit_logs"] == 0:
+            service = AuditService(session)
+            for action, entity_type, entity_id in REFERENCE_CHAIN:
+                await service.record(
+                    action=action,
+                    entity_type=entity_type,
+                    entity_id=entity_id,
+                    actor_label="restore-drill",
+                    role_label="SYSTEM",
+                    reason="reference entry written by the restore drill",
+                )
+                seeded += 1
+            await session.commit()
+        counts = await counts_for(session)
         chain = await AuditService.verify_chain(session)
-    print(json.dumps({"counts": counts, "chain": chain}))
+    print(json.dumps({
+        "counts": counts,
+        "chain": chain,
+        "seeded": seeded,
+        "seeded_by_drill": seed_reference,
+    }))
     return 0
 
 raise SystemExit(asyncio.run(main()))
@@ -138,6 +174,61 @@ def check_environment(source_url: str) -> None:
         raise SystemExit("FAIL: cannot reach the source database")
 
 
+def dump_version(dump: Path) -> tuple[int, str]:
+    """The server major version the archive was dumped *from*.
+
+    Read from the archive header rather than assumed: the drill's whole point is that
+    the thing it rehearses is the thing that exists. CI failed with *"unrecognized
+    configuration parameter transaction_timeout"* because a PostgreSQL 17 client dumped
+    a 17 database and a 16 server was asked to restore it — the preamble carries
+    settings the older server has never heard of, and pg_restore aborts at step 2 with
+    27 lines of noise that say nothing about versions.
+    """
+    result = subprocess.run(["pg_restore", "-l", str(dump)], capture_output=True, text=True)
+    for line in result.stdout.splitlines():
+        if "Dumped from database version:" in line:
+            raw = line.split(":", 1)[1].strip()
+            major = int(raw.split(".")[0])
+            return major, raw
+    raise SystemExit("FAIL: the archive does not report the version it was dumped from")
+
+
+def server_version(url: str) -> tuple[int, str]:
+    """The major version of the server we are about to restore into."""
+    env = _env_for(url)
+    result = subprocess.run(
+        ["psql", *_conn_args(url), "-d", "postgres", "-tAc", "SHOW server_version"],
+        capture_output=True, text=True, env=env,
+    )
+    if result.returncode != 0:
+        sys.stderr.write(result.stderr)
+        raise SystemExit("FAIL: cannot read the target server's version")
+    raw = result.stdout.strip()
+    return int(raw.split(".")[0]), raw
+
+
+def assert_restorable(dump: Path, target_server: str) -> tuple[str, str]:
+    """Refuse to attempt a restore the target server cannot understand.
+
+    A dump from a *newer* server than the target is not a flaky environment problem to
+    be retried; it is a broken rehearsal that will fail every time, and the failure it
+    produces names a setting rather than the cause. Failing here, before the restore,
+    keeps the reason in one line.
+    """
+    dumped_major, dumped_raw = dump_version(dump)
+    target_major, target_raw = server_version(target_server)
+    print(f"   dump from PostgreSQL {dumped_raw} · target server {target_raw}")
+    if target_major < dumped_major:
+        raise SystemExit(
+            f"FAIL: the archive was dumped from PostgreSQL {dumped_major} "
+            f"({dumped_raw}) but the target server is {target_major} ({target_raw}). "
+            "A server cannot restore a dump newer than itself — align them "
+            "(the PostgreSQL service in .github/workflows/security.yml must match the "
+            "version the dump comes from, and production is 17)."
+        )
+    return dumped_raw, target_raw
+
+
 def interpreter() -> str:
     """The Python that can import the application (the repo venv, if there is one)."""
     for candidate in (os.environ.get("SBDMA_PYTHON"), str(REPO_ROOT / ".venv/bin/python")):
@@ -151,10 +242,11 @@ def interpreter() -> str:
     return sys.executable
 
 
-def verify(target_url: str) -> dict:
+def verify(target_url: str, *, seed_reference: bool = False) -> dict:
     """Run the application's own verifier against the restored copy."""
     env = dict(os.environ)
     env["DATABASE_URL"] = target_url
+    env["DRILL_SEED_REFERENCE_CHAIN"] = "1" if seed_reference else "0"
     env.setdefault("JWT_SECRET", "restore-drill-placeholder-0123456789abcdef")
     env.setdefault("MFA_ENCRYPTION_KEY", "0123456789abcdef0123456789abcdef")
     env.setdefault("ENVIRONMENT", "test")
@@ -203,6 +295,23 @@ def main(argv: list[str]) -> int:
 
     check_environment(source_url)
 
+    # Count the source *before* dumping, and seed the reference chain into it first if it
+    # has no audit history. Dumping is the only copy of the source this script ever sees,
+    # so anything written after the dump cannot appear in the restored copy and the
+    # comparison below would fail for the wrong reason.
+    print("\n── 0/4 prepare the source (reference audit chain if it has no history)")
+    source_report = verify(source_url.replace("postgresql+asyncpg://", "postgresql+asyncpg://"), seed_reference=True)
+    source_counts = source_report["counts"]
+    if source_report.get("seeded"):
+        print(f"   wrote {source_report['seeded']} reference audit entries into the source")
+    else:
+        print(f"   source already carries {source_counts.get('audit_logs', 0)} audit entries")
+    if not source_report["chain"].get("ok"):
+        raise SystemExit(
+            "FAIL: the source's audit chain is already broken — a backup of a broken "
+            f"chain would restore a broken chain: {source_report['chain']}"
+        )
+
     print("\n── 1/4 dump (custom format, compressed)")
     started = time.time()
     _run(["pg_dump", "--format=custom", "--compress=9", "--no-owner", "--no-privileges",
@@ -229,6 +338,7 @@ def main(argv: list[str]) -> int:
     # public; dropping it first makes the restore deterministic on old and new servers
     _run(["psql", *_conn_args(args.target_server), "-d", args.target_db, "-qc",
           "DROP SCHEMA IF EXISTS public CASCADE"], env=target_env, what="reset target schema")
+    versions = assert_restorable(dump, args.target_server)
     started = time.time()
     _run(["pg_restore", "--no-owner", "--no-privileges", "--exit-on-error",
           "-d", f"{target_server}/{args.target_db}", str(dump)],
@@ -237,7 +347,10 @@ def main(argv: list[str]) -> int:
     print(f"   restored in {restore_seconds}s")
 
     print("\n── 3/4 verify with the application's own code")
-    report = verify(target_url)
+    # The reference chain is written into the *source* before the dump, so the restored
+    # copy has to carry it. A chain that only ever exists on the restore target would
+    # prove the verifier works, not that the backup is complete.
+    report = verify(target_url, seed_reference=True)
     counts = report["counts"]
     chain = report["chain"]
     for name in REQUIRED_TABLES:
@@ -245,14 +358,33 @@ def main(argv: list[str]) -> int:
             print(f"   {name:<24} {counts[name]}")
     if not chain.get("ok"):
         raise SystemExit(f"FAIL: the restored audit chain does not verify: {chain}")
-    for name in ("users", "audit_log", "calibration_protocols"):
+    for name in ("users", "audit_logs", "calibration_protocols"):
         if counts.get(name, 0) == 0:
             raise SystemExit(f"FAIL: {name} is empty in the restored copy")
+
+    # "Row counts match the source" was promised in this file's docstring and never
+    # checked: the drill only demanded non-zero. A restore that silently dropped half
+    # the audit trail would have passed. The source is counted here, from the database
+    # the dump came from, and the two sides must agree exactly.
+    if source_counts is not None:
+        print("\n   source vs restored")
+        mismatched = []
+        for name in REQUIRED_TABLES:
+            if name not in counts:
+                continue
+            expected = source_counts.get(name)
+            mark = "ok" if expected == counts[name] else "MISMATCH"
+            print(f"   {name:<24} {counts[name]:>6} vs {expected!s:>6}   {mark}")
+            if expected != counts[name]:
+                mismatched.append(f"{name}: restored {counts[name]}, source {expected}")
+        if mismatched:
+            raise SystemExit("FAIL: the restored copy does not match the source — " + "; ".join(mismatched))
 
     print("\n── 4/4 summary")
     print(f"   audit chain        verified ({chain['total']} entries, head {chain['head'][:16]}…)")
     print(f"   dump               {size_mb} MB / {dump_seconds}s")
     print(f"   restore            {restore_seconds}s  (RTO floor for this dataset)")
+    print(f"   versions           dump {versions[0]} -> server {versions[1]}")
 
     if args.keep:
         print(f"   kept               {dump} and database {args.target_db}")

@@ -11,7 +11,8 @@ from typing import Any, Literal
 
 from argon2 import PasswordHasher
 from argon2.exceptions import InvalidHashError, VerifyMismatchError
-from jose import JWTError, jwt
+import jwt
+from jwt.exceptions import PyJWTError
 
 from app.core.config import Settings, get_settings
 
@@ -94,6 +95,15 @@ def create_token(
     return jwt.encode(payload, settings.jwt_secret, algorithm=settings.jwt_algorithm)
 
 
+# The platform migrated off python-jose in 2.5.3. The reason is recorded here because the
+# choice looks arbitrary otherwise: ``jose`` pulls in ``python-ecdsa`` (which carries an
+# open Minerva timing advisory upstream will not fix) and itself carries
+# PYSEC-2026-4298 with no fix version. The application signs exactly one algorithm, so
+# the dependency was larger than the need. PyJWT has neither problem, ships no crypto
+# backend of its own, and refuses an unexpected algorithm by the same explicit argument
+# — see ``tests/test_rbac_coverage.py::test_a_token_signed_with_an_unconfigured_algorithm_is_refused``.
+
+
 def decode_token(token: str, *, expected_kind: TokenKind) -> dict[str, Any]:
     """Decode and validate. Raises ValueError on any deviation."""
     settings = get_settings()
@@ -104,8 +114,9 @@ def decode_token(token: str, *, expected_kind: TokenKind) -> dict[str, Any]:
             algorithms=[settings.jwt_algorithm],
             audience="sbdma-ui",
             issuer="sbdma-calibration",
+            options={"require": ["exp", "sub"]},
         )
-    except JWTError as exc:
+    except PyJWTError as exc:
         raise ValueError(f"invalid token: {exc}") from exc
     if payload.get("typ") != expected_kind:
         raise ValueError("token type mismatch")

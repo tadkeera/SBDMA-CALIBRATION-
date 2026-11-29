@@ -16,6 +16,7 @@ from __future__ import annotations
 import pytest
 
 from app.main import app
+from tests.routing import api_routes
 
 #: Routes that must *not* require a session, each with the reason. Adding a line here is a
 #: deliberate act: these are the only ways into the process without a signed session.
@@ -51,11 +52,12 @@ def _dependency_names(dependant) -> set[str]:  # noqa: ANN001 - FastAPI's own ty
 
 def _routes() -> list[tuple[str, str, set[str]]]:
     rows: list[tuple[str, str, set[str]]] = []
-    for route in app.routes:
-        path = getattr(route, "path", "")
-        if not path.startswith("/api/v1"):
-            continue
-        rows.append((",".join(sorted(getattr(route, "methods", set()))), path, _dependency_names(route.dependant)))
+    # Starlette 1.x keeps included routers nested, so walking ``app.routes`` directly
+    # found no ``/api/v1`` routes at all and this guard reported every public route as
+    # missing — a false alarm that would have been "silenced" by deleting the guard.
+    for path, route in api_routes():
+        methods = ",".join(sorted(getattr(route, "methods", set())))
+        rows.append((methods, path, _dependency_names(route.dependant)))
     return rows
 
 
@@ -101,3 +103,37 @@ def test_the_login_path_has_no_second_factor_left() -> None:
 
     routes = {path for _, path, _ in _routes()}
     assert not [p for p in routes if "/auth/mfa" in p], "an MFA route is still mounted"
+
+
+# ─────────────── 2.5.3 · the algorithm is restricted, and stayed restricted ───────
+#
+# PYSEC-2026-4298 (python-jose, which 2.5.3 replaced with PyJWT) was exploitable only
+# "when algorithms are not explicitly restricted": a forged HMAC token passes if the verifier accepts
+# whatever algorithm the token names. `decode_token` passes
+# `algorithms=[settings.jwt_algorithm]`, so the advisory's premise does not hold here —
+# but that is a claim about a keyword argument, and a keyword argument is exactly the
+# thing a refactor drops. This test makes the claim executable against the version that
+# carries the open advisory, which is the version `requirements.txt` pins.
+def test_a_token_signed_with_an_unconfigured_algorithm_is_refused() -> None:
+    from datetime import UTC, datetime, timedelta
+
+    import jwt
+
+    from app.core.config import get_settings
+    from app.core.security import decode_token
+
+    settings = get_settings()
+    forged = jwt.encode(
+        {
+            "sub": "someone-else",
+            "typ": "access",
+            "aud": "sbdma-ui",
+            "iss": "sbdma-calibration",
+            "exp": datetime.now(UTC) + timedelta(hours=1),
+        },
+        settings.jwt_secret,
+        algorithm="HS512" if settings.jwt_algorithm != "HS512" else "HS256",
+    )
+
+    with pytest.raises(ValueError):
+        decode_token(forged, expected_kind="access")

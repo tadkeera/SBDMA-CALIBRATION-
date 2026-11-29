@@ -6,9 +6,9 @@
     "component": {
       "type": "application",
       "name": "sbdma-calibration-web",
-      "version": "2.3.0"
+      "version": "2.5.3"
     },
-    "timestamp": "2026-11-26T23:40:58Z"
+    "timestamp": "2026-11-29T19:25:38Z"
   },
   "components": [
     {
@@ -406,64 +406,64 @@
     {
       "type": "library",
       "name": "@next/env",
-      "version": "15.5.29",
-      "purl": "pkg:npm/@next%2Fenv@15.5.29",
+      "version": "16.4.6",
+      "purl": "pkg:npm/@next%2Fenv@16.4.6",
       "scope": "required"
     },
     {
       "type": "library",
       "name": "@next/swc-darwin-arm64",
-      "version": "15.5.29",
-      "purl": "pkg:npm/@next%2Fswc-darwin-arm64@15.5.29",
+      "version": "16.4.6",
+      "purl": "pkg:npm/@next%2Fswc-darwin-arm64@16.4.6",
       "scope": "required"
     },
     {
       "type": "library",
       "name": "@next/swc-darwin-x64",
-      "version": "15.5.29",
-      "purl": "pkg:npm/@next%2Fswc-darwin-x64@15.5.29",
+      "version": "16.4.6",
+      "purl": "pkg:npm/@next%2Fswc-darwin-x64@16.4.6",
       "scope": "required"
     },
     {
       "type": "library",
       "name": "@next/swc-linux-arm64-gnu",
-      "version": "15.5.29",
-      "purl": "pkg:npm/@next%2Fswc-linux-arm64-gnu@15.5.29",
+      "version": "16.4.6",
+      "purl": "pkg:npm/@next%2Fswc-linux-arm64-gnu@16.4.6",
       "scope": "required"
     },
     {
       "type": "library",
       "name": "@next/swc-linux-arm64-musl",
-      "version": "15.5.29",
-      "purl": "pkg:npm/@next%2Fswc-linux-arm64-musl@15.5.29",
+      "version": "16.4.6",
+      "purl": "pkg:npm/@next%2Fswc-linux-arm64-musl@16.4.6",
       "scope": "required"
     },
     {
       "type": "library",
       "name": "@next/swc-linux-x64-gnu",
-      "version": "15.5.29",
-      "purl": "pkg:npm/@next%2Fswc-linux-x64-gnu@15.5.29",
+      "version": "16.4.6",
+      "purl": "pkg:npm/@next%2Fswc-linux-x64-gnu@16.4.6",
       "scope": "required"
     },
     {
       "type": "library",
       "name": "@next/swc-linux-x64-musl",
-      "version": "15.5.29",
-      "purl": "pkg:npm/@next%2Fswc-linux-x64-musl@15.5.29",
+      "version": "16.4.6",
+      "purl": "pkg:npm/@next%2Fswc-linux-x64-musl@16.4.6",
       "scope": "required"
     },
     {
       "type": "library",
       "name": "@next/swc-win32-arm64-msvc",
-      "version": "15.5.29",
-      "purl": "pkg:npm/@next%2Fswc-win32-arm64-msvc@15.5.29",
+      "version": "16.4.6",
+      "purl": "pkg:npm/@next%2Fswc-win32-arm64-msvc@16.4.6",
       "scope": "required"
     },
     {
       "type": "library",
       "name": "@next/swc-win32-x64-msvc",
-      "version": "15.5.29",
-      "purl": "pkg:npm/@next%2Fswc-win32-x64-msvc@15.5.29",
+      "version": "16.4.6",
+      "purl": "pkg:npm/@next%2Fswc-win32-x64-msvc@16.4.6",
       "scope": "required"
     },
     {
@@ -679,8 +679,8 @@
     {
       "type": "library",
       "name": "@swc/helpers",
-      "version": "0.5.15",
-      "purl": "pkg:npm/@swc%2Fhelpers@0.5.15",
+      "version": "0.5.23",
+      "purl": "pkg:npm/@swc%2Fhelpers@0.5.23",
       "scope": "required"
     },
     {
@@ -807,7 +807,7 @@
       "name": "baseline-browser-mapping",
       "version": "2.11.39",
       "purl": "pkg:npm/baseline-browser-mapping@2.11.39",
-      "scope": "optional"
+      "scope": "required"
     },
     {
       "type": "library",
@@ -952,8 +952,8 @@
     {
       "type": "library",
       "name": "echarts",
-      "version": "5.6.0",
-      "purl": "pkg:npm/echarts@5.6.0",
+      "version": "6.1.0",
+      "purl": "pkg:npm/echarts@6.1.0",
       "scope": "required"
     },
     {
@@ -1197,8 +1197,8 @@
     {
       "type": "library",
       "name": "next",
-      "version": "15.5.29",
-      "purl": "pkg:npm/next@15.5.29",
+      "version": "16.4.6",
+      "purl": "pkg:npm/next@16.4.6",
       "scope": "required"
     },
     {
@@ -1302,16 +1302,16 @@
     {
       "type": "library",
       "name": "postcss",
-      "version": "8.4.31",
-      "purl": "pkg:npm/postcss@8.4.31",
-      "scope": "required"
+      "version": "8.5.1",
+      "purl": "pkg:npm/postcss@8.5.1",
+      "scope": "optional"
     },
     {
       "type": "library",
       "name": "postcss",
-      "version": "8.5.1",
-      "purl": "pkg:npm/postcss@8.5.1",
-      "scope": "optional"
+      "version": "8.5.23",
+      "purl": "pkg:npm/postcss@8.5.23",
+      "scope": "required"
     },
     {
       "type": "library",
@@ -1645,10 +1645,10 @@
     {
       "type": "library",
       "name": "zrender",
-      "version": "5.6.1",
-      "purl": "pkg:npm/zrender@5.6.1",
+      "version": "6.1.0",
+      "purl": "pkg:npm/zrender@6.1.0",
       "scope": "required"
     }
   ],
-  "serialNumber": "urn:uuid:03aa3d63-ce8d-53bd-9717-66852bcba8a5"
+  "serialNumber": "urn:uuid:93c378f0-8904-582d-b187-43ba1d1039a5"
 }

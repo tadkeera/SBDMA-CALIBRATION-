@@ -1,16 +1,19 @@
-fastapi==0.115.6
+fastapi==0.165.0
 uvicorn[standard]==0.34.0
 sqlalchemy[asyncio]==2.0.36
 asyncpg==0.30.0
 alembic==1.14.0
 pydantic==2.10.5
 pydantic-settings==2.7.1
-python-jose[cryptography]==3.3.0
+# Replaces python-jose[cryptography] in 2.5.3. jose carried PYSEC-2026-4298 with no fix
+# version and pulled in python-ecdsa, whose Minerva advisory upstream will not fix. The
+# platform signs exactly one algorithm (HS256), so neither dependency earned its place.
+pyjwt==2.15.1
 pyotp==2.9.0
 argon2-cffi==25.1.0
 psycopg[binary]==3.2.4
 email-validator==2.2.0
-python-multipart==0.0.20
+python-multipart==0.0.31
 # redis-py 6.1+ is required by Celery 5.4's transport — the previous 5.2.1 pin
 # could not run a worker at all, which went unnoticed because redis was optional.
 redis==6.4.0
@@ -23,7 +26,7 @@ reportlab==4.2.5
 openpyxl==3.1.5
 qrcode[pil]==8.0
 arabic-reshaper==3.1.0
-fonttools==4.60.1
+fonttools==4.60.2
 python-bidi==0.6.12
 # test tooling lives in requirements-dev.txt so the runtime bundle stays small enough
 # to deploy as a serverless function

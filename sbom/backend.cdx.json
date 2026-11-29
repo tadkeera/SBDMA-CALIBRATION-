@@ -6,9 +6,9 @@
     "component": {
       "type": "application",
       "name": "sbdma-calibration-api",
-      "version": "2.3.0"
+      "version": "2.5.3"
     },
-    "timestamp": "2026-11-26T23:40:58Z"
+    "timestamp": "2026-11-29T19:25:38Z"
   },
   "components": [
     {
@@ -23,6 +23,13 @@
       "name": "amqp",
       "version": "5.4.2",
       "purl": "pkg:pypi/amqp@5.4.2",
+      "scope": "required"
+    },
+    {
+      "type": "library",
+      "name": "annotated-doc",
+      "version": "0.0.7",
+      "purl": "pkg:pypi/annotated-doc@0.0.7",
       "scope": "required"
     },
     {
@@ -83,13 +90,6 @@
     },
     {
       "type": "library",
-      "name": "certifi",
-      "version": "2026.11.20",
-      "purl": "pkg:pypi/certifi@2026.11.20",
-      "scope": "required"
-    },
-    {
-      "type": "library",
       "name": "cffi",
       "version": "2.1.1",
       "purl": "pkg:pypi/cffi@2.1.1",
@@ -132,30 +132,9 @@
     },
     {
       "type": "library",
-      "name": "coverage",
-      "version": "7.17.5",
-      "purl": "pkg:pypi/coverage@7.17.5",
-      "scope": "required"
-    },
-    {
-      "type": "library",
-      "name": "cryptography",
-      "version": "50.0.2",
-      "purl": "pkg:pypi/cryptography@50.0.2",
-      "scope": "required"
-    },
-    {
-      "type": "library",
       "name": "dnspython",
       "version": "2.9.2",
       "purl": "pkg:pypi/dnspython@2.9.2",
-      "scope": "required"
-    },
-    {
-      "type": "library",
-      "name": "ecdsa",
-      "version": "0.19.2",
-      "purl": "pkg:pypi/ecdsa@0.19.2",
       "scope": "required"
     },
     {
@@ -175,22 +154,15 @@
     {
       "type": "library",
       "name": "fastapi",
-      "version": "0.115.6",
-      "purl": "pkg:pypi/fastapi@0.115.6",
-      "scope": "required"
-    },
-    {
-      "type": "library",
-      "name": "flatbuffers",
-      "version": "25.12.19",
-      "purl": "pkg:pypi/flatbuffers@25.12.19",
+      "version": "0.165.0",
+      "purl": "pkg:pypi/fastapi@0.165.0",
       "scope": "required"
     },
     {
       "type": "library",
       "name": "fonttools",
-      "version": "4.69.1",
-      "purl": "pkg:pypi/fonttools@4.69.1",
+      "version": "4.60.2",
+      "purl": "pkg:pypi/fonttools@4.60.2",
       "scope": "required"
     },
     {
@@ -209,13 +181,6 @@
     },
     {
       "type": "library",
-      "name": "httpcore",
-      "version": "1.0.9",
-      "purl": "pkg:pypi/httpcore@1.0.9",
-      "scope": "required"
-    },
-    {
-      "type": "library",
       "name": "httptools",
       "version": "0.9.0",
       "purl": "pkg:pypi/httptools@0.9.0",
@@ -223,23 +188,9 @@
     },
     {
       "type": "library",
-      "name": "httpx",
-      "version": "0.28.1",
-      "purl": "pkg:pypi/httpx@0.28.1",
-      "scope": "required"
-    },
-    {
-      "type": "library",
       "name": "idna",
       "version": "3.20",
       "purl": "pkg:pypi/idna@3.20",
-      "scope": "required"
-    },
-    {
-      "type": "library",
-      "name": "iniconfig",
-      "version": "2.3.1",
-      "purl": "pkg:pypi/iniconfig@2.3.1",
       "scope": "required"
     },
     {
@@ -265,27 +216,6 @@
     },
     {
       "type": "library",
-      "name": "networkx",
-      "version": "3.7",
-      "purl": "pkg:pypi/networkx@3.7",
-      "scope": "required"
-    },
-    {
-      "type": "library",
-      "name": "numpy",
-      "version": "2.5.5",
-      "purl": "pkg:pypi/numpy@2.5.5",
-      "scope": "required"
-    },
-    {
-      "type": "library",
-      "name": "onnxruntime",
-      "version": "1.32.0",
-      "purl": "pkg:pypi/onnxruntime@1.32.0",
-      "scope": "required"
-    },
-    {
-      "type": "library",
       "name": "openpyxl",
       "version": "3.1.5",
       "purl": "pkg:pypi/openpyxl@3.1.5",
@@ -293,9 +223,9 @@
     },
     {
       "type": "library",
-      "name": "packaging",
-      "version": "26.4",
-      "purl": "pkg:pypi/packaging@26.4",
+      "name": "opentelemetry-api",
+      "version": "1.45.2",
+      "purl": "pkg:pypi/opentelemetry-api@1.45.2",
       "scope": "required"
     },
     {
@@ -308,22 +238,8 @@
     {
       "type": "library",
       "name": "pip",
-      "version": "26.3",
-      "purl": "pkg:pypi/pip@26.3",
-      "scope": "required"
-    },
-    {
-      "type": "library",
-      "name": "playwright",
-      "version": "1.65.2",
-      "purl": "pkg:pypi/playwright@1.65.2",
-      "scope": "required"
-    },
-    {
-      "type": "library",
-      "name": "pluggy",
-      "version": "1.7.0",
-      "purl": "pkg:pypi/pluggy@1.7.0",
+      "version": "26.2.2",
+      "purl": "pkg:pypi/pip@26.2.2",
       "scope": "required"
     },
     {
@@ -331,20 +247,6 @@
       "name": "prompt_toolkit",
       "version": "3.0.53",
       "purl": "pkg:pypi/prompt-toolkit@3.0.53",
-      "scope": "required"
-    },
-    {
-      "type": "library",
-      "name": "protobuf",
-      "version": "7.36.2",
-      "purl": "pkg:pypi/protobuf@7.36.2",
-      "scope": "required"
-    },
-    {
-      "type": "library",
-      "name": "psutil",
-      "version": "7.2.2",
-      "purl": "pkg:pypi/psutil@7.2.2",
       "scope": "required"
     },
     {
@@ -359,13 +261,6 @@
       "name": "psycopg-binary",
       "version": "3.2.4",
       "purl": "pkg:pypi/psycopg-binary@3.2.4",
-      "scope": "required"
-    },
-    {
-      "type": "library",
-      "name": "pyasn1",
-      "version": "0.6.5",
-      "purl": "pkg:pypi/pyasn1@0.6.5",
       "scope": "required"
     },
     {
@@ -398,23 +293,9 @@
     },
     {
       "type": "library",
-      "name": "pymupdf",
-      "version": "2.2",
-      "purl": "pkg:pypi/pymupdf@2.2",
-      "scope": "required"
-    },
-    {
-      "type": "library",
-      "name": "pymupdf4llm",
-      "version": "2.2",
-      "purl": "pkg:pypi/pymupdf4llm@2.2",
-      "scope": "required"
-    },
-    {
-      "type": "library",
-      "name": "pymupdf_layout",
-      "version": "2.2",
-      "purl": "pkg:pypi/pymupdf-layout@2.2",
+      "name": "PyJWT",
+      "version": "2.15.1",
+      "purl": "pkg:pypi/pyjwt@2.15.1",
       "scope": "required"
     },
     {
@@ -422,27 +303,6 @@
       "name": "pyotp",
       "version": "2.9.0",
       "purl": "pkg:pypi/pyotp@2.9.0",
-      "scope": "required"
-    },
-    {
-      "type": "library",
-      "name": "pytest",
-      "version": "8.3.4",
-      "purl": "pkg:pypi/pytest@8.3.4",
-      "scope": "required"
-    },
-    {
-      "type": "library",
-      "name": "pytest-asyncio",
-      "version": "0.26.0",
-      "purl": "pkg:pypi/pytest-asyncio@0.26.0",
-      "scope": "required"
-    },
-    {
-      "type": "library",
-      "name": "pytest-cov",
-      "version": "6.0.0",
-      "purl": "pkg:pypi/pytest-cov@6.0.0",
       "scope": "required"
     },
     {
@@ -468,23 +328,16 @@
     },
     {
       "type": "library",
-      "name": "python-jose",
-      "version": "3.3.0",
-      "purl": "pkg:pypi/python-jose@3.3.0",
-      "scope": "required"
-    },
-    {
-      "type": "library",
       "name": "python-multipart",
-      "version": "0.0.20",
-      "purl": "pkg:pypi/python-multipart@0.0.20",
+      "version": "0.0.31",
+      "purl": "pkg:pypi/python-multipart@0.0.31",
       "scope": "required"
     },
     {
       "type": "library",
       "name": "PyYAML",
-      "version": "6.0.2",
-      "purl": "pkg:pypi/pyyaml@6.0.2",
+      "version": "6.0.4",
+      "purl": "pkg:pypi/pyyaml@6.0.4",
       "scope": "required"
     },
     {
@@ -510,20 +363,6 @@
     },
     {
       "type": "library",
-      "name": "rsa",
-      "version": "4.9.1",
-      "purl": "pkg:pypi/rsa@4.9.1",
-      "scope": "required"
-    },
-    {
-      "type": "library",
-      "name": "six",
-      "version": "1.17.0",
-      "purl": "pkg:pypi/six@1.17.0",
-      "scope": "required"
-    },
-    {
-      "type": "library",
       "name": "SQLAlchemy",
       "version": "2.0.36",
       "purl": "pkg:pypi/sqlalchemy@2.0.36",
@@ -532,15 +371,15 @@
     {
       "type": "library",
       "name": "starlette",
-      "version": "0.41.3",
-      "purl": "pkg:pypi/starlette@0.41.3",
+      "version": "1.10.0",
+      "purl": "pkg:pypi/starlette@1.10.0",
       "scope": "required"
     },
     {
       "type": "library",
-      "name": "tabulate",
-      "version": "0.10.0",
-      "purl": "pkg:pypi/tabulate@0.10.0",
+      "name": "typing-inspection",
+      "version": "0.4.5",
+      "purl": "pkg:pypi/typing-inspection@0.4.5",
       "scope": "required"
     },
     {
@@ -600,5 +439,5 @@
       "scope": "required"
     }
   ],
-  "serialNumber": "urn:uuid:37e3856c-e344-589b-b5e7-1ac4cd6425e0"
+  "serialNumber": "urn:uuid:df17f489-10f8-504b-8b01-b1bc837dde79"
 }
