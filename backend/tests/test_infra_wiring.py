@@ -201,3 +201,48 @@ def test_serverless_schedule_has_no_silent_duplicate_trigger() -> None:
     settings = get_settings()
     if settings.scheduler == "vercel-cron":
         assert settings.cron_secret, "SCHEDULER=vercel-cron without CRON_SECRET is inert"
+
+
+def test_the_footer_prints_the_same_version_the_api_reports() -> None:
+    """The screen must not be able to announce a release the API is not running.
+
+    This is a regression guard with a specific history: the footer's version was a literal in
+    ``src/core/constants.ts``, and the 2.5.1 bump raised ``VERSION``, ``package.json``, the
+    backend's ``app_version`` and both k8s manifests while missing that literal. The running
+    system therefore told every user it was 2.5.0, and the report said 2.5.1 — a
+    disagreement a reader has no way to resolve, on the file the laboratory signs.
+
+    The constant is now read from ``VERSION`` through ``next.config.js``. This test asserts
+    both halves of that: the literal is gone, and the wiring that replaced it is in place.
+    """
+    constants = (ROOT / "src" / "core" / "constants.ts").read_text(encoding="utf-8")
+    assert "APP_VERSION = process.env.NEXT_PUBLIC_APP_VERSION" in constants, (
+        "APP_VERSION must come from the build, not from a literal"
+    )
+    # no hand-written release number may hide in the file again
+    assert f"'{VERSION}'" not in constants, "constants.ts still hard-codes the release"
+
+    config = (ROOT / "next.config.js").read_text(encoding="utf-8")
+    assert "NEXT_PUBLIC_APP_VERSION" in config, "next.config.js does not expose the version"
+    assert "VERSION" in config and "readFileSync" in config, (
+        "next.config.js must read VERSION rather than carrying its own copy"
+    )
+
+
+def test_the_backend_and_the_repository_agree_on_the_release() -> None:
+    """``app_version`` is what ``/api/v1/health`` prints; it must equal ``VERSION``."""
+    config = (ROOT / "backend" / "app" / "core" / "config.py").read_text(encoding="utf-8")
+    assert f'app_version: str = "{VERSION}"' in config, (
+        f"the API still reports a version other than {VERSION}"
+    )
+
+
+def test_the_package_manifests_state_the_same_release() -> None:
+    """``package.json`` and its lockfile both name the release, and both are read by tooling."""
+    import json
+
+    pkg = json.loads((ROOT / "package.json").read_text(encoding="utf-8"))
+    lock = json.loads((ROOT / "package-lock.json").read_text(encoding="utf-8"))
+    assert pkg["version"] == VERSION, f"package.json says {pkg['version']}, repo is {VERSION}"
+    assert lock["version"] == VERSION, f"package-lock.json says {lock['version']}, repo is {VERSION}"
+    assert lock["packages"][""]["version"] == VERSION, "the lockfile root entry disagrees"
