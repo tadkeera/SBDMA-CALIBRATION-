@@ -8,7 +8,7 @@
       "name": "sbdma-calibration-web",
       "version": "2.5.3"
     },
-    "timestamp": "2026-11-29T19:25:38Z"
+    "timestamp": "2026-11-29T20:16:28Z"
   },
   "components": [
     {
@@ -490,8 +490,8 @@
     {
       "type": "library",
       "name": "@playwright/test",
-      "version": "1.55.1",
-      "purl": "pkg:npm/@playwright%2Ftest@1.55.1",
+      "version": "1.65.1",
+      "purl": "pkg:npm/@playwright%2Ftest@1.65.1",
       "scope": "required"
     },
     {
@@ -700,15 +700,15 @@
     {
       "type": "library",
       "name": "@types/react",
-      "version": "19.0.7",
-      "purl": "pkg:npm/@types%2Freact@19.0.7",
+      "version": "19.3.3",
+      "purl": "pkg:npm/@types%2Freact@19.3.3",
       "scope": "required"
     },
     {
       "type": "library",
       "name": "@types/react-dom",
-      "version": "19.0.3",
-      "purl": "pkg:npm/@types%2Freact-dom@19.0.3",
+      "version": "19.3.0",
+      "purl": "pkg:npm/@types%2Freact-dom@19.3.0",
       "scope": "optional"
     },
     {
@@ -798,8 +798,8 @@
     {
       "type": "library",
       "name": "autoprefixer",
-      "version": "10.4.20",
-      "purl": "pkg:npm/autoprefixer@10.4.20",
+      "version": "10.7.0",
+      "purl": "pkg:npm/autoprefixer@10.7.0",
       "scope": "optional"
     },
     {
@@ -903,8 +903,8 @@
     {
       "type": "library",
       "name": "decimal.js",
-      "version": "10.4.3",
-      "purl": "pkg:npm/decimal.js@10.4.3",
+      "version": "10.6.0",
+      "purl": "pkg:npm/decimal.js@10.6.0",
       "scope": "required"
     },
     {
@@ -924,8 +924,8 @@
     {
       "type": "library",
       "name": "dexie",
-      "version": "4.0.11",
-      "purl": "pkg:npm/dexie@4.0.11",
+      "version": "4.4.7",
+      "purl": "pkg:npm/dexie@4.4.7",
       "scope": "required"
     },
     {
@@ -1036,15 +1036,8 @@
     {
       "type": "library",
       "name": "fraction.js",
-      "version": "4.3.7",
-      "purl": "pkg:npm/fraction.js@4.3.7",
-      "scope": "optional"
-    },
-    {
-      "type": "library",
-      "name": "fsevents",
-      "version": "2.3.2",
-      "purl": "pkg:npm/fsevents@2.3.2",
+      "version": "5.3.4",
+      "purl": "pkg:npm/fraction.js@5.3.4",
       "scope": "optional"
     },
     {
@@ -1217,13 +1210,6 @@
     },
     {
       "type": "library",
-      "name": "normalize-range",
-      "version": "0.1.2",
-      "purl": "pkg:npm/normalize-range@0.1.2",
-      "scope": "optional"
-    },
-    {
-      "type": "library",
       "name": "object-assign",
       "version": "4.1.1",
       "purl": "pkg:npm/object-assign@4.1.1",
@@ -1288,23 +1274,16 @@
     {
       "type": "library",
       "name": "playwright",
-      "version": "1.55.1",
-      "purl": "pkg:npm/playwright@1.55.1",
+      "version": "1.65.1",
+      "purl": "pkg:npm/playwright@1.65.1",
       "scope": "required"
     },
     {
       "type": "library",
       "name": "playwright-core",
-      "version": "1.55.1",
-      "purl": "pkg:npm/playwright-core@1.55.1",
+      "version": "1.65.1",
+      "purl": "pkg:npm/playwright-core@1.65.1",
       "scope": "required"
-    },
-    {
-      "type": "library",
-      "name": "postcss",
-      "version": "8.5.1",
-      "purl": "pkg:npm/postcss@8.5.1",
-      "scope": "optional"
     },
     {
       "type": "library",
@@ -1312,6 +1291,13 @@
       "version": "8.5.23",
       "purl": "pkg:npm/postcss@8.5.23",
       "scope": "required"
+    },
+    {
+      "type": "library",
+      "name": "postcss",
+      "version": "8.5.33",
+      "purl": "pkg:npm/postcss@8.5.33",
+      "scope": "optional"
     },
     {
       "type": "library",
@@ -1365,15 +1351,15 @@
     {
       "type": "library",
       "name": "react",
-      "version": "19.0.0",
-      "purl": "pkg:npm/react@19.0.0",
+      "version": "19.3.1",
+      "purl": "pkg:npm/react@19.3.1",
       "scope": "required"
     },
     {
       "type": "library",
       "name": "react-dom",
-      "version": "19.0.0",
-      "purl": "pkg:npm/react-dom@19.0.0",
+      "version": "19.3.1",
+      "purl": "pkg:npm/react-dom@19.3.1",
       "scope": "required"
     },
     {
@@ -1421,8 +1407,8 @@
     {
       "type": "library",
       "name": "scheduler",
-      "version": "0.25.0",
-      "purl": "pkg:npm/scheduler@0.25.0",
+      "version": "0.28.0",
+      "purl": "pkg:npm/scheduler@0.28.0",
       "scope": "required"
     },
     {
@@ -1650,5 +1636,5 @@
       "scope": "required"
     }
   ],
-  "serialNumber": "urn:uuid:93c378f0-8904-582d-b187-43ba1d1039a5"
+  "serialNumber": "urn:uuid:d5bede7c-0d2d-5db0-89ba-24c8f4260f4c"
 }
