@@ -119,13 +119,13 @@ test("the documented procedure is English and left-to-right", async ({
 test("the Reference Manual is searchable and prints a PDF per test", async ({
   page,
 }) => {
+  // Hotfix 2.5.2, defect 3: the manual is a route of its own. It used to be reachable
+  // only as a tab inside `/control`, which requires `settings.manage` — an analyst does
+  // not hold it, and the link from the test page answered 404. The manual now lives at
+  // `/reference-manual`, gated on `instruments.view` exactly as the API is.
   await signInAs(page, "analyst");
-  await open(page, "/control");
-  await page
-    .getByRole("button", {
-      name: bilingual("الدليل المرجعي", "Reference Manual"),
-    })
-    .click();
+  await open(page, "/reference-manual");
+  await expect(page).toHaveURL(/\/reference-manual$/);
 
   const search = page.getByPlaceholder("Search code, name, standard…");
   await expect(search).toBeVisible({ timeout: 30_000 });

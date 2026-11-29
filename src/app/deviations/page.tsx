@@ -22,39 +22,10 @@ import { useApp } from '@/components/AppProvider';
 import { Card, EmptyState, Field, Metric, Modal, Skeleton, StatusChip, Toolbar } from '@/components/ui';
 import { ApiError, api, type ServerDeviation } from '@/core/api/client';
 
-const CLASSIFICATIONS = [
-  { code: 'CRITICAL', ar: 'حرج', en: 'Critical' },
-  { code: 'MAJOR', ar: 'جسيم', en: 'Major' },
-  { code: 'MINOR', ar: 'بسيط', en: 'Minor' },
-] as const;
-
-const ROOT_CAUSES = [
-  { code: 'INSTRUMENT_FAULT', ar: 'عطل بالجهاز', en: 'Instrument fault' },
-  { code: 'METHOD_ERROR', ar: 'خطأ في الطريقة', en: 'Method error' },
-  { code: 'OPERATOR_ERROR', ar: 'خطأ من المنفّذ', en: 'Operator error' },
-  { code: 'MATERIAL_FAILURE', ar: 'خلل في المواد/الأعمدة', en: 'Material failure' },
-  { code: 'ENVIRONMENTAL', ar: 'ظروف بيئية', en: 'Environmental' },
-  { code: 'REFERENCE_STANDARD', ar: 'معيار مرجعي غير صالح', en: 'Reference standard' },
-] as const;
-
-const CAPA_ACTIONS = [
-  { code: 'INSTRUMENT_RESTORED', ar: 'إصلاح الجهاز وإعادته للخدمة', en: 'Instrument restored' },
-  { code: 'METHOD_REVISED', ar: 'تنقيح الطريقة', en: 'Method revised' },
-  { code: 'RETRAINING', ar: 'إعادة تدريب المنفّذ', en: 'Retraining' },
-  { code: 'MATERIAL_REPLACED', ar: 'استبدال المواد', en: 'Materials replaced' },
-  { code: 'NO_ACTION_REQUIRED', ar: 'لا يلزم إجراء تصحيحي', en: 'No action required' },
-] as const;
+import { CAPA_ACTIONS, CLASSIFICATIONS, ROOT_CAUSES, label } from '@/core/deviations';
 
 const PHASES = ['OPEN', 'INVESTIGATING', 'PENDING_VERIFICATION', 'CLOSED'] as const;
 
-const label = <T extends { code: string; ar: string; en: string }>(
-  list: readonly T[],
-  code: string | null,
-  lang: string,
-) => {
-  const found = list.find((item) => item.code === code);
-  return found ? (lang === 'ar' ? found.ar : found.en) : (code ?? '—');
-};
 
 export default function DeviationsPage() {
   const { t, lang, notify, can } = useApp();

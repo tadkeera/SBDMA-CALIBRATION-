@@ -227,3 +227,76 @@ test('the certificate and the Excel export download as real files', async ({ bro
     expect(api.headers()['content-type']).toContain('application/pdf');
   });
 });
+
+/**
+ * Hotfix 2.5.2, defect 1 — the end of the failing branch.
+ *
+ * The three tests above walk the happy path: PASS → approve → certificate. This one
+ * walks the branch that had no exit before 2.5.2. A run that does not pass cannot be
+ * approved, and until this release the *only* raise-deviation dialog lived on the
+ * retired `/lab` workbench — so an analyst whose test failed on the page they actually
+ * use, `/lab/[unitId]/[testCode]`, had nowhere to record it.
+ *
+ * The spec proves the whole chain from that page: a non-compliant reading → server
+ * verdict FAIL → the OOS action appears → the deviation is created by the server with
+ * its own reference → and it is listed against the run. The failing run is left
+ * unapproved, which is the correct end state; the deviation is its record.
+ */
+test('a failing run on the test page raises an OOS deviation', async ({ page }) => {
+  // test code -> field key -> value; T02 is one test's field map
+  const inputs = JSON.parse(
+    readFileSync(join(__dirname, 'fixtures', 'compliant_inputs.json'), 'utf8'),
+  ) as Record<string, FieldValue>;
+
+  // Push the volume series 6 % high: unambiguously outside the ±1 % acceptance band.
+  const shifted: FieldValue = {};
+  for (const [key, value] of Object.entries(inputs.T02)) {
+    shifted[key] = Array.isArray(value) ? value.map((item) => Number(item) * 1.06) : value;
+  }
+
+  await signInAs(page, 'analyst');
+  await open(page, '/lab/units');
+  await page.locator('main a[href^="/lab/"][href*="-"]').first().click();
+  await page.locator('a[href*="/T02"]').first().click();
+  await expect(page).toHaveURL(/\/T02$/);
+  await expect(page.locator('[data-field]').first()).toBeVisible({ timeout: 60_000 });
+
+  await fillLabForm(page, { T02: shifted });
+  await page.getByRole('button', { name: bilingual('تشغيل المعايرة', 'Run Calibration') }).click();
+  await expect(page.locator('[data-metric][data-status="FAIL"]').first()).toBeVisible({ timeout: 60_000 });
+
+  const executed = page.waitForResponse(
+    (response) => /\/api\/v1\/runs\/[0-9a-f-]+\/execute$/.test(response.url()) && response.request().method() === 'POST',
+    { timeout: 90_000 },
+  );
+  await page.getByRole('button', { name: bilingual('حفظ', 'Save') }).click();
+  await page.locator('[role="dialog"]').last().getByRole('button', { name: /Save & submit|حفظ وإرسال/ }).click();
+  const verdict = (await (await executed).json()) as { data: { run: { id: string; overall_status: string } } };
+  expect(verdict.data.run.overall_status).toBe('FAIL');
+  const failingRunId = verdict.data.run.id;
+
+  // The failing run is not approvable — that is the premise, not a workaround.
+  const approval = await page.request.post(`/api/v1/runs/${failingRunId}/approve`, {
+    data: { password: ACCOUNTS.qa.password, reason: 'should not be possible' },
+  });
+  expect(approval.status(), 'the server approved a FAIL run').toBeGreaterThanOrEqual(400);
+
+  // And the page offers the exit.
+  const raise = page.getByRole('button', { name: bilingual('فتح انحراف OOS', 'Raise OOS deviation') });
+  await expect(raise).toBeVisible({ timeout: 30_000 });
+  await raise.click();
+
+  const dialog = page.locator('[role="dialog"]').last();
+  const submit = dialog.getByRole('button', { name: bilingual('فتح الانحراف', 'Raise deviation') });
+  // The prefill is already valid, so the dialog opens submittable.
+  await expect(submit).toBeEnabled();
+
+  const created = page.waitForResponse(
+    (r) => /\/api\/v1\/deviations$/.test(r.url()) && r.request().method() === 'POST',
+    { timeout: 45_000 },
+  );
+  await submit.click();
+  const body = (await (await created).json()) as { data: { reference: string; run_id: string } };
+  expect(body.data.reference).toMatch(/^DEV-/);
+  expect(body.data.run_id).toBe(failingRunId);
+});

@@ -1,6 +1,16 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+
 import { expect, test } from '@playwright/test';
 
 import { storageStatePath } from './lib/state';
+
+/**
+ * The version to expect is read from `VERSION`, the single source of truth, rather than
+ * written here. Hard-coding it made this test a second place to bump — and a test that
+ * has to be edited on every release is a test that eventually gets edited to match a bug.
+ */
+const VERSION = readFileSync(join(__dirname, '..', 'VERSION'), 'utf8').trim();
 
 test.use({ storageState: storageStatePath('admin') });
 
@@ -19,6 +29,6 @@ test('the footer announces the release VERSION names, not a stale literal', asyn
   const footer = page.locator('footer').first();
   await expect(footer).toBeVisible();
   // the shell renders its footer after the session resolves, so the assertion is retried
-  await expect(footer).toContainText('2.5.1');
-  await expect(footer).not.toContainText('2.5.0');
+  await expect(footer).toContainText(VERSION);
+  expect(VERSION).toMatch(/^\d+\.\d+\.\d+$/);
 });

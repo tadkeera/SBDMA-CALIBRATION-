@@ -12,6 +12,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import { useApp } from '@/components/AppProvider';
+import { RaiseDeviationModal } from '@/components/RaiseDeviationModal';
 import { Card, EmptyState, Metric, SignatureDialog, Skeleton, StatusChip, Toolbar } from '@/components/ui';
 import { TestChart } from '@/components/TestCharts';
 import { db } from '@/core/db/database';
@@ -48,6 +49,10 @@ export default function QaPage() {
   const [activeTest, setActiveTest] = useState<string>('');
   const [pendingIds, setPendingIds] = useState<Set<string>>(new Set());
   const [loadError, setLoadError] = useState<string | null>(null);
+  // Defect 1, second entry point: the approver meets the failing run on this screen, so
+  // the same shared dialog is offered here instead of sending them hunting through the
+  // deviations register for a button.
+  const [deviationOpen, setDeviationOpen] = useState(false);
 
   const canReview = can('calibration.review');
   const canApprove = can('calibration.approve');
@@ -424,6 +429,22 @@ export default function QaPage() {
                         <CheckCircle2 size={14} />
                         {run.qaApprover ? t('معتمد ومقفل', 'Approved & locked') : t('اعتماد ضمان الجودة النهائي', 'Final QA approval')}
                       </button>
+                      {/* A failing run cannot be approved: the only useful action is
+                          the deviation the server's own conflict message points at. */}
+                      {(run.overallStatus === 'FAIL' || run.overallStatus === 'INCOMPLETE') && (
+                        <button
+                          className="btn btn-ghost"
+                          disabled={!can('deviations.raise')}
+                          title={
+                            can('deviations.raise')
+                              ? t('فتح انحراف خارج المواصفة لهذا التشغيل', 'Raise an OOS deviation for this run')
+                              : t('فتح الانحراف من صلاحية ضمان الجودة', 'Raising a deviation belongs to QA')
+                          }
+                          onClick={() => setDeviationOpen(true)}
+                        >
+                          <ShieldAlert size={14} /> {t('فتح انحراف OOS', 'Raise OOS deviation')}
+                        </button>
+                      )}
                       {!canReview && !canApprove && (
                         <span className="flex items-center gap-1 text-[11px]" style={{ color: 'var(--warn)' }}>
                           <ShieldAlert size={12} /> {t('دورك الحالي لا يملك صلاحية المراجعة أو الاعتماد.', 'Your role lacks review/approval permission.')}
@@ -641,6 +662,31 @@ export default function QaPage() {
             );
           })}
         </div>
+      )}
+
+      {run && (
+        <RaiseDeviationModal
+          open={deviationOpen}
+          onClose={() => setDeviationOpen(false)}
+          runId={run.id}
+          defaultTitle={`OOS: ${run.executionCode} — ${run.instrumentName}`.slice(0, 200)}
+          defaultDescription={t(
+            `النتيجة الكلية للتشغيل ${run.executionCode} على ${run.instrumentName} هي ${run.overallStatus}، ` +
+              `ولا يمكن اعتماده. الاختبارات غير المطابقة: ` +
+              `${run.results.filter((r) => r.status === 'FAIL').map((r) => r.testCode).join(', ') || '—'}.`,
+            `Run ${run.executionCode} on ${run.instrumentName} returned ${run.overallStatus} and cannot be approved. ` +
+              `Failing tests: ${run.results.filter((r) => r.status === 'FAIL').map((r) => r.testCode).join(', ') || '—'}.`,
+          ).slice(0, 8000)}
+          context={[
+            { ar: 'التشغيل', en: run.executionCode },
+            { ar: 'الجهاز', en: run.instrumentName },
+            { ar: 'النتيجة', en: run.overallStatus },
+            {
+              ar: 'الاختبارات غير المطابقة',
+              en: run.results.filter((r) => r.status === 'FAIL').map((r) => r.testCode).join(', ') || '—',
+            },
+          ]}
+        />
       )}
 
       <SignatureDialog

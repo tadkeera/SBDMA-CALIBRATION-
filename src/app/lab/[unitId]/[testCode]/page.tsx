@@ -48,11 +48,13 @@ import type { EChartsOption } from 'echarts';
 
 import { useApp } from '@/components/AppProvider';
 import { Chart } from '@/components/Chart';
+import { RaiseDeviationModal } from '@/components/RaiseDeviationModal';
 import { Card, Field, Modal, StatusChip } from '@/components/ui';
 import {
   ApiError,
   api,
   downloadReport,
+  type ServerDeviation,
   type ServerInstrument,
   type ServerRun,
   type ServerSeriesStatistics,
@@ -92,6 +94,37 @@ export default function TestWorkbenchPage() {
   const [run, setRun] = useState<ServerRun | null>(null);
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [loading, setLoading] = useState(true);
+  // Defect 1 (2.5.2): the deviation raised against the currently shown run, fetched
+  // from the register rather than assumed. ``deviationOpen`` drives the shared dialog.
+  const [deviation, setDeviation] = useState<ServerDeviation | null>(null);
+  const [deviationOpen, setDeviationOpen] = useState(false);
+
+  // ── does this run already have a deviation? ───────────────────────────────
+  // Asked of the server, per run, so the page can show the existing reference and stop
+  // offering a second dialog for the same failure. A FAIL is a fact about the run; the
+  // deviation against it is a row in the register, and only the register knows it.
+  useEffect(() => {
+    if (!run) {
+      setDeviation(null);
+      return;
+    }
+    let cancelled = false;
+    (async () => {
+      try {
+        const rows = await api.deviations({ run_id: run.id });
+        if (cancelled) return;
+        setDeviation(rows.find((row) => row.run_id === run.id) ?? null);
+      } catch {
+        // A register that cannot be read must not break the bench: the page keeps
+        // working and simply cannot show the reference. The server still refuses a
+        // duplicate raise, so this is a display gap, not a correctness one.
+        if (!cancelled) setDeviation(null);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [run]);
 
   // ── load the unit and the test's definition ────────────────────────────────
   useEffect(() => {
@@ -207,6 +240,40 @@ export default function TestWorkbenchPage() {
   }, [unit, definition, payload, policy, code, notify, t, lang]);
 
   // ── Save: a run for this unit, executed through the shared endpoint ────────
+  /**
+   * Prefill for the deviation dialog, built from what this page already knows.
+   *
+   * The operator should not have to retype the instrument, the test code and the
+   * metrics that failed — those are the facts the register needs to be useful, and
+   * asking for them again is how a deviation ends up saying only "test failed".
+   * Both strings still exceed the server's minimum lengths so the dialog opens
+   * submittable; the operator edits rather than starts from nothing.
+   */
+  const deviationDraft = useMemo(() => {
+    const verdict = run?.overall_status ?? evaluation?.status ?? null;
+    const failed = (evaluation?.metrics ?? [])
+      .filter((metric) => metric.status === 'FAIL')
+      .map((metric) => metric.metric_key);
+    const failedText = failed.length ? failed.join(', ') : t('لم تُحدَّد بعد', 'not yet identified');
+    const unitText = unit ? `${unit.asset_code} — ${unit.manufacturer} ${unit.model}` : params.unitId;
+    return {
+      title: `OOS: ${code} ${verdict ?? 'INCOMPLETE'} — ${unit?.asset_code ?? params.unitId}`.slice(0, 200),
+      description: t(
+        `فشل اختبار ${code} على الوحدة ${unitText}. الحدود غير المطابقة: ${failedText}. ` +
+          `المصدر ${policy}، وأُبلغ مشرف المختبر وضمان الجودة عند الحفظ.`,
+        `${code} failed on ${unitText}. Metrics outside the limit: ${failedText}. ` +
+          `Limit source ${policy}; the supervisor and QA were notified on save.`,
+      ).slice(0, 8000),
+      context: [
+        { ar: 'التشغيل', en: run?.execution_code ?? '—' },
+        { ar: 'الوحدة', en: unitText },
+        { ar: 'الاختبار', en: code },
+        { ar: 'النتيجة', en: verdict ?? '—' },
+        { ar: 'الحدود غير المطابقة', en: failed.length ? failed.join(', ') : '—' },
+      ],
+    };
+  }, [run, evaluation, unit, code, params.unitId, policy, t]);
+
   const saveRun = useCallback(async () => {
     if (!unit || !definition || saving) return;
     setSaving(true);
@@ -360,6 +427,12 @@ export default function TestWorkbenchPage() {
   }
 
   const unitLabel = unit ? ((lang === 'ar' ? unit.label_ar : unit.label_en) ?? unit.asset_code) : '';
+  // A deviation only makes sense for a *stored* run that did not pass. It is offered
+  // on FAIL and INCOMPLETE, never on PASS: a passing run cannot be approved with an
+  // investigation attached, and the server refuses it anyway.
+  const showOos =
+    !!run && (run.overall_status === 'FAIL' || run.overall_status === 'INCOMPLETE');
+
   const statusCounts = evaluation
     ? {
         pass: evaluation.metrics.filter((metric) => metric.status === 'PASS').length,
@@ -404,6 +477,16 @@ export default function TestWorkbenchPage() {
               ))}
             </select>
           </Field>
+          <Link
+            href="/reference-manual"
+            className="btn btn-ghost px-2 py-1 text-[11px]"
+            title={t(
+              'الطريقة المرجعية، المعادلات، وحدود القبول لهذا الاختبار',
+              'The reference method, equations and acceptance limits for this test',
+            )}
+          >
+            <BookOpen size={14} /> {t('الدليل المرجعي', 'Reference manual')}
+          </Link>
           {run && <StatusChip status={run.overall_status} small />}
         </div>
       </div>
@@ -518,6 +601,7 @@ export default function TestWorkbenchPage() {
                   {field.type === 'select' ? (
                     <select
                       className="select"
+                      data-field={`${code}.${field.key}`}
                       value={String(values[field.key] ?? '')}
                       onChange={(event) => setScalar(field.key, event.target.value)}
                       style={fieldTone ?? undefined}
@@ -535,6 +619,7 @@ export default function TestWorkbenchPage() {
                         <input
                           key={index}
                           className="input mono px-1.5 py-1 text-[11.5px]"
+                          data-field={`${code}.${field.key}.${index}`}
                           inputMode="decimal"
                           aria-label={`${field.key}-${index + 1}`}
                           value={series[index] ?? ''}
@@ -546,6 +631,7 @@ export default function TestWorkbenchPage() {
                   ) : (
                     <input
                       className="input mono"
+                      data-field={`${code}.${field.key}`}
                       inputMode={field.type === 'text' ? 'text' : 'decimal'}
                       value={String(values[field.key] ?? '')}
                       onChange={(event) => setScalar(field.key, event.target.value)}
@@ -630,7 +716,7 @@ export default function TestWorkbenchPage() {
               </thead>
               <tbody>
                 {evaluation.metrics.map((metric) => (
-                  <tr key={metric.metric_key}>
+                  <tr key={metric.metric_key} data-metric={metric.metric_key} data-status={metric.status}>
                     <td className="font-mono text-[11px]">{metric.metric_key}</td>
                     <td className="mono" style={tone(metric.status)}>
                       {metric.value ?? '—'} {metric.unit}
@@ -710,6 +796,60 @@ export default function TestWorkbenchPage() {
         </Card>
       )}
 
+      {/* ── out-of-specification deviation (defect 1, 2.5.2) ──────────── */}
+      {showOos && run && (
+        <Card
+          title={t('نتيجة خارج المواصفة', 'Result outside specification')}
+          subtitle={t(
+            'النتيجة المحفوظة غير مطابقة، ولا يمكن اعتمادها. افتح انحرافاً ليتولى ضمان الجودة التحقيق، ثم تُغلق بإعادة اختبار ناجحة.',
+            'The saved verdict is not a pass and cannot be approved. Raise a deviation so QA can investigate; it closes against a passing retest.',
+          )}
+          actions={<StatusChip status={run.overall_status} small />}
+        >
+          {deviation ? (
+            <div
+              className="rounded-lg border px-3 py-2"
+              style={{ borderColor: 'var(--border)', background: 'var(--surface-2)' }}
+            >
+              <p className="text-[12px] font-bold">
+                <AlertTriangle size={14} className="inline" style={{ color: 'var(--warn)' }} />{' '}
+                {t('انحراف مفتوح لهذا التشغيل', 'A deviation is already open for this run')}
+              </p>
+              <p className="mt-1 font-mono text-[12px]">{deviation.reference}</p>
+              <p className="mt-1 text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                {deviation.status} · {deviation.classification} · {deviation.title}
+              </p>
+              <Link href="/deviations" className="btn btn-ghost mt-2">
+                <BadgeCheck size={15} /> {t('فتح سجل الانحرافات', 'Open the deviations register')}
+              </Link>
+            </div>
+          ) : (
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                className="btn btn-primary"
+                onClick={() => setDeviationOpen(true)}
+                disabled={!can('deviations.raise') || !run}
+                title={
+                  can('deviations.raise')
+                    ? undefined
+                    : t('فتح الانحراف من صلاحية ضمان الجودة', 'Raising a deviation belongs to QA')
+                }
+              >
+                <AlertTriangle size={15} /> {t('فتح انحراف OOS', 'Raise OOS deviation')}
+              </button>
+              {!can('deviations.raise') && (
+                <span className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                  {t(
+                    'صلاحيتك لا تشمل فتح الانحرافات؛ أبلغ ضمان الجودة بالنتيجة.',
+                    'Your role cannot raise deviations; notify QA of the verdict.',
+                  )}
+                </span>
+              )}
+            </div>
+          )}
+        </Card>
+      )}
+
       {/* ── approval status & certificate ─────────────────────────────── */}
       {run && (
         <Card
@@ -767,9 +907,6 @@ export default function TestWorkbenchPage() {
             <Link href="/qa" className="btn btn-ghost">
               <BadgeCheck size={15} /> {t('مسار الاعتماد', 'Approval queue')}
             </Link>
-            <Link href={`/reference-manual`} className="btn btn-ghost">
-              <BookOpen size={15} /> {t('الدليل المرجعي', 'Reference manual')}
-            </Link>
           </div>
           {run.is_locked && (
             <p className="mt-2 text-[10.5px]" style={{ color: 'var(--text-muted)' }}>
@@ -782,6 +919,16 @@ export default function TestWorkbenchPage() {
           )}
         </Card>
       )}
+
+      <RaiseDeviationModal
+        open={deviationOpen}
+        onClose={() => setDeviationOpen(false)}
+        runId={run?.id ?? ''}
+        defaultTitle={deviationDraft.title}
+        defaultDescription={deviationDraft.description}
+        context={deviationDraft.context}
+        onRaised={(raised) => setDeviation(raised)}
+      />
 
       {/* ── save confirmation ─────────────────────────────────────────── */}
       <Modal

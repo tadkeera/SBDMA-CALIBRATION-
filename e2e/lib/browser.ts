@@ -131,7 +131,11 @@ export interface FieldValue {
  */
 export async function fillLabForm(page: Page, inputs: Record<string, FieldValue>): Promise<void> {
   for (const [code, values] of Object.entries(inputs)) {
-    await page.locator(`button:has-text("${code}")`).first().click();
+    // The tab strip belongs to the retired single-page workbench. The per-test route
+    // (`/lab/[unitId]/[testCode]`) already *is* one test, so there is no tab to click —
+    // and clicking a nonexistent one is what made this helper specific to one page.
+    const tab = page.locator(`button:has-text("${code}")`).first();
+    if ((await tab.count()) > 0) await tab.click();
     for (const [key, value] of Object.entries(values)) {
       if (Array.isArray(value)) {
         for (const [index, item] of value.entries()) {
