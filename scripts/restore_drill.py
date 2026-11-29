@@ -32,6 +32,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -229,6 +230,19 @@ def assert_restorable(dump: Path, target_server: str) -> tuple[str, str]:
     return dumped_raw, target_raw
 
 
+def client_version() -> int:
+    """The major version of the pg_dump on PATH."""
+    result = subprocess.run(["pg_dump", "--version"], capture_output=True, text=True)
+    # "pg_dump (PostgreSQL) 17.12 (Debian ...)"
+    raw = result.stdout.strip().split()[-1] if not result.stdout.strip().split()[2:3] == ["("] else ""
+    import re as _re
+
+    match = _re.search(r"\((?:PostgreSQL\)\s*)?(\d+)", result.stdout)
+    if not match:
+        raise SystemExit(f"FAIL: cannot read pg_dump's version from: {result.stdout!r}")
+    return int(match.group(1))
+
+
 def interpreter() -> str:
     """The Python that can import the application (the repo venv, if there is one)."""
     for candidate in (os.environ.get("SBDMA_PYTHON"), str(REPO_ROOT / ".venv/bin/python")):
@@ -289,8 +303,8 @@ def main(argv: list[str]) -> int:
     source_url = args.source_url
     workdir = Path(args.dir or tempfile.mkdtemp(prefix="sbdma-drill-"))
     workdir.mkdir(parents=True, exist_ok=True)
-    dump = workdir / time.strftime("%Y%m%dT%H%M%SZ", time.gmtime()) 
-    dump = dump.with_suffix(".dump")
+    stamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
+    dump = workdir / f"{stamp}.dump"
     env = _env_for(source_url)
 
     check_environment(source_url)
@@ -313,11 +327,50 @@ def main(argv: list[str]) -> int:
         )
 
     print("\n── 1/4 dump (custom format, compressed)")
+    # Two dump shapes, because the runner's client and the service can differ. A newer
+    # client writes a preamble of SET lines that an older server rejects — the exact
+    # `transaction_timeout` failure this drill was fixed for — and no pg_dump option
+    # suppresses the whole preamble. So:
+    #
+    #   client <= server  → custom format. What production uses, and what the drill
+    #                       should measure RTO against.
+    #   client >  server  → plain SQL with the volatile SET lines stripped, restored by
+    #                       psql. Same data, same verification, and it cannot be refused
+    #                       for a session setting the server has never heard of.
+    client_major = client_version()
+    server_major, _ = server_version(args.target_server)
+    dump_is_plain = client_major > server_major
+    if dump_is_plain:
+        print(
+            f"   client {client_major} is newer than the target server {server_major}: "
+            "dumping plain SQL and stripping the client-version SET preamble"
+        )
+
     started = time.time()
-    _run(["pg_dump", "--format=custom", "--compress=9", "--no-owner", "--no-privileges",
-          f"--schema={args.schema}",
-          "-d", source_url.replace("postgresql+asyncpg://", "postgresql://"), "-f", str(dump)],
-         env=env, what="pg_dump")
+    if dump_is_plain:
+        raw_sql = dump.with_suffix(".sql")
+        _run(["pg_dump", "--format=plain", "--no-owner", "--no-privileges",
+              f"--schema={args.schema}",
+              "-d", source_url.replace("postgresql+asyncpg://", "postgresql://"),
+              "-f", str(raw_sql)],
+             env=env, what="pg_dump")
+        # Only session settings that differ between client versions are dropped; the
+        # schema, the data and the trigger/function bodies are untouched.
+        volatile = re.compile(
+            r"^SET (transaction_timeout|statement_timeout|lock_timeout|"
+            r"idle_in_transaction_session_timeout) "
+        )
+        lines = raw_sql.read_text(encoding="utf-8").splitlines(keepends=True)
+        dump.write_text(
+            "".join(line for line in lines if not volatile.match(line)), encoding="utf-8"
+        )
+        raw_sql.unlink(missing_ok=True)
+    else:
+        _run(["pg_dump", "--format=custom", "--compress=9", "--no-owner", "--no-privileges",
+              f"--schema={args.schema}",
+              "-d", source_url.replace("postgresql+asyncpg://", "postgresql://"),
+              "-f", str(dump)],
+             env=env, what="pg_dump")
     dump_seconds = round(time.time() - started, 1)
     size_mb = round(dump.stat().st_size / (1024 * 1024), 2)
     print(f"   {size_mb} MB in {dump_seconds}s -> {dump}")
@@ -338,11 +391,17 @@ def main(argv: list[str]) -> int:
     # public; dropping it first makes the restore deterministic on old and new servers
     _run(["psql", *_conn_args(args.target_server), "-d", args.target_db, "-qc",
           "DROP SCHEMA IF EXISTS public CASCADE"], env=target_env, what="reset target schema")
-    versions = assert_restorable(dump, args.target_server)
     started = time.time()
-    _run(["pg_restore", "--no-owner", "--no-privileges", "--exit-on-error",
-          "-d", f"{target_server}/{args.target_db}", str(dump)],
-         env=target_env, what="pg_restore")
+    if dump_is_plain:
+        # One documented difference: a plain dump carries its own CREATE SCHEMA public.
+        _run(["psql", *_conn_args(args.target_server), "-d", args.target_db,
+              "-v", "ON_ERROR_STOP=1", "-q", "-f", str(dump)],
+             env=target_env, what="psql restore")
+    else:
+        versions = assert_restorable(dump, args.target_server)
+        _run(["pg_restore", "--no-owner", "--no-privileges", "--exit-on-error",
+              "-d", f"{target_server}/{args.target_db}", str(dump)],
+             env=target_env, what="pg_restore")
     restore_seconds = round(time.time() - started, 1)
     print(f"   restored in {restore_seconds}s")
 
@@ -384,7 +443,8 @@ def main(argv: list[str]) -> int:
     print(f"   audit chain        verified ({chain['total']} entries, head {chain['head'][:16]}…)")
     print(f"   dump               {size_mb} MB / {dump_seconds}s")
     print(f"   restore            {restore_seconds}s  (RTO floor for this dataset)")
-    print(f"   versions           dump {versions[0]} -> server {versions[1]}")
+    if not dump_is_plain:
+        print(f"   versions           dump {versions[0]} -> server {versions[1]}")
 
     if args.keep:
         print(f"   kept               {dump} and database {args.target_db}")

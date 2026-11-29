@@ -9,6 +9,13 @@ pydantic-settings==2.7.1
 # version and pulled in python-ecdsa, whose Minerva advisory upstream will not fix. The
 # platform signs exactly one algorithm (HS256), so neither dependency earned its place.
 pyjwt==2.15.1
+# Declared because the application imports it — `app/core/mfa.py` uses Fernet to encrypt
+# the stored secrets of any account still holding an enrolled second factor. Until 2.5.3
+# it arrived only as python-jose's `[cryptography]` extra, i.e. the app depended on a
+# package it never named, and removing jose broke the import at runtime while every test
+# that did not touch MFA still passed. CI caught it; this line is why it cannot happen
+# again.
+cryptography==50.0.2
 pyotp==2.9.0
 argon2-cffi==25.1.0
 psycopg[binary]==3.2.4

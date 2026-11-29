@@ -64,6 +64,15 @@ def _timestamp() -> str:
     return moment.isoformat().replace("+00:00", "Z")
 
 
+#: Installers, not dependencies. `pip freeze --all` lists the packaging tooling itself,
+#: and its version is whatever `python -m pip install --upgrade pip` left in the
+#: environment — which is different on every CI run. Because the SBOM is compared with
+#: `--check`, including them made the check flap for a reason that says nothing about
+#: the application: the same commit produced a "stale SBOM" the day pip was released.
+#: These are deliberately not part of what the application ships.
+PACKAGING_TOOLING: frozenset[str] = frozenset({"pip", "setuptools", "wheel", "pkg-resources"})
+
+
 def _purl_clean(name: str) -> str:
     return name.replace("_", "-").lower()
 
@@ -84,6 +93,8 @@ def backend_components() -> list[dict]:
             continue
         name, _, version = line.partition("==")
         if not version:
+            continue
+        if _purl_clean(name) in PACKAGING_TOOLING:
             continue
         components.append(
             {
@@ -178,9 +189,25 @@ def main(argv: list[str]) -> int:
 
     if args.check:
         if stale:
-            print("stale SBOM (regenerate with `python scripts/generate_sbom.py`):")
+            print("stale SBOM: the committed manifest no longer matches the requirements.")
             for item in stale:
                 print(f"  - {item}")
+            # Regenerating in the wrong interpreter is the trap: this script freezes the
+            # environment that runs it, so a developer venv or a system python writes 190
+            # components instead of 61 — every dev tool, none of them shipped. The recipe
+            # is printed because getting it wrong looks like the check being broken.
+            print(
+                "\nRegenerate in a clean, requirements-only environment — never in a venv\n"
+                "that also holds the dev tooling, which would add pytest et al. to a\n"
+                "manifest of what the deployment ships:\n"
+                "\n"
+                "    python -m venv /tmp/sbom-venv\n"
+                "    /tmp/sbom-venv/bin/pip install -q -r backend/requirements.txt\n"
+                "    /tmp/sbom-venv/bin/python scripts/generate_sbom.py\n"
+                "\n"
+                "`npm ci` first if the frontend manifest is the stale one. Commit the\n"
+                "regenerated sbom/*.cdx.json alongside the dependency change."
+            )
             return 1
         print("SBOM is current")
     return 0

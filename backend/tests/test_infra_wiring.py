@@ -248,3 +248,33 @@ def test_the_package_manifests_state_the_same_release() -> None:
     assert pkg["version"] == VERSION, f"package.json says {pkg['version']}, repo is {VERSION}"
     assert lock["version"] == VERSION, f"package-lock.json says {lock['version']}, repo is {VERSION}"
     assert lock["packages"][""]["version"] == VERSION, "the lockfile root entry disagrees"
+
+
+# ─────────────── 2.5.3 · every module imports on the declared requirements ───────
+def test_every_application_module_imports() -> None:
+    """Import the whole application, not the parts a test happens to touch.
+
+    Removing python-jose's `[cryptography]` extra in 2.5.3 took `cryptography` out of the
+    image — and `app/core/mfa.py` imports Fernet from it. Eight hundred tests passed and
+    the module that failed was one no test imported: CI found it, in a step that installs
+    `requirements.txt` alone and imports the app. The lesson is not "add cryptography
+    back", it is that a dependency can be used by a module nothing exercises.
+    """
+    import importlib
+    import pkgutil
+
+    import app as app_package
+
+    failures: list[str] = []
+    for module in pkgutil.walk_packages(app_package.__path__, prefix="app."):
+        # `__main__` modules are console entry points: importing one *runs* it (the seed
+        # package seeds a database). Importability is the question here, and these are
+        # executed on purpose, by a person or a cron, never imported.
+        if module.name.endswith(".__main__"):
+            continue
+        try:
+            importlib.import_module(module.name)
+        except Exception as exc:  # noqa: BLE001 - the name of the module is the point
+            failures.append(f"{module.name}: {type(exc).__name__}: {exc}")
+
+    assert failures == [], "modules that do not import on the runtime requirements: " + "; ".join(failures)
