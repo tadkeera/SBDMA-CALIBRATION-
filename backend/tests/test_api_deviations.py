@@ -537,3 +537,87 @@ async def test_the_approval_refusal_tells_an_approver_where_the_deviation_is(
     details = second.json()["errors"][0]["details"]
     assert details["deviation"]["status"] == "OPEN"
     assert details["hint"] == "investigate_deviation"
+
+
+# ─────────────── 2.5.2 · every enum value the model defines ───────────────── #
+#
+# The defect this release fixed lived in the *client*: its two selects offered four
+# codes the model does not define, so a real investigation or closure was refused with
+# 422 and the deviation could never be closed. `tests/deviationCodes.test.ts` pins the
+# client's list to this model. These two tests close the loop from the other side: for
+# every code the model claims to accept, a full raise → investigate → close cycle must
+# actually succeed. A code listed in the model but rejected by the schema would break the
+# register the same way, and nothing was asserting it.
+
+from app.models.deviations import CAPA_ACTIONS, ROOT_CAUSE_CATEGORIES  # noqa: E402
+
+
+@pytest.mark.parametrize("category", ROOT_CAUSE_CATEGORIES)
+async def test_every_root_cause_category_is_accepted(
+    client, analyst, qa, instrument_id, admin_session, category
+):
+    """Every documented root cause gets past validation and is stored verbatim."""
+    run = await _failing_run(client, analyst, instrument_id, admin_session)
+    raised = await _raise(client, analyst, run["id"])
+    assert raised.status_code == 201, raised.text
+    deviation_id = raised.json()["data"]["id"]
+
+    outcome = await _investigate(client, qa, deviation_id, root_cause_category=category)
+    assert outcome["started"].status_code == 200, outcome["started"].text
+    assert outcome["conclusion"].status_code == 200, (
+        f"the server refused root_cause_category={category}: {outcome['conclusion'].text}"
+    )
+    assert outcome["conclusion"].json()["data"]["root_cause_category"] == category
+
+
+@pytest.mark.parametrize("action", CAPA_ACTIONS)
+async def test_every_capa_action_is_accepted(
+    client, analyst, qa, instrument_id, admin_session, action
+):
+    """Every documented CAPA action closes a deviation, and the row records it."""
+    run = await _failing_run(client, analyst, instrument_id, admin_session)
+    raised = await _raise(client, analyst, run["id"])
+    assert raised.status_code == 201, raised.text
+    deviation_id = raised.json()["data"]["id"]
+
+    await _investigate(client, qa, deviation_id)
+    closed = await _close(client, qa, deviation_id, capa_action=action)
+    assert closed.status_code == 200, f"the server refused capa_action={action}: {closed.text}"
+    body = closed.json()["data"]
+    assert body["capa_action"] == action
+    assert body["status"] == "CLOSED"
+
+
+@pytest.mark.parametrize(
+    "retired",
+    ["MATERIAL_FAILURE", "REFERENCE_STANDARD", "RETRAINING", "MATERIAL_REPLACED"],
+)
+async def test_the_four_retired_client_codes_are_rejected(
+    client, analyst, instrument_id, admin_session, retired
+):
+    """The codes 2.5.1's UI used to send must be refused — that is why it 422'd.
+
+    Pinning the rejection keeps the record honest: these are not valid codes that we
+    happened to stop using, they were never in the model.
+    """
+    run = await _failing_run(client, analyst, instrument_id, admin_session)
+    raised = await _raise(client, analyst, run["id"])
+    assert raised.status_code == 201, raised.text
+    deviation_id = raised.json()["data"]["id"]
+
+    # A retired *root cause* is refused at the investigate step.
+    await client.post(
+        f"/api/v1/deviations/{deviation_id}/investigate/start",
+        headers=analyst["hash"],
+        json={"plan": "بدء تحقيق للتحقق من رفض الرمز القديم في هذا الإصدار."},
+    )
+    refused = await client.post(
+        f"/api/v1/deviations/{deviation_id}/investigate",
+        headers=admin_session["hash"],
+        json={
+            "root_cause_category": retired,
+            "root_cause": "رمز قديم أرسلته الواجهة في الإصدار 2.5.1 ولم يقبله النموذج.",
+            "immediate_action": "لا إجراء — الرمز مرفوض من المخطط نفسه.",
+        },
+    )
+    assert refused.status_code == 422, refused.text
