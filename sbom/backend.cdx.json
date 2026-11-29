@@ -8,14 +8,14 @@
       "name": "sbdma-calibration-api",
       "version": "2.5.3"
     },
-    "timestamp": "2026-11-29T20:16:28Z"
+    "timestamp": "2026-11-29T20:30:11Z"
   },
   "components": [
     {
       "type": "library",
       "name": "alembic",
-      "version": "1.14.0",
-      "purl": "pkg:pypi/alembic@1.14.0",
+      "version": "1.20.1",
+      "purl": "pkg:pypi/alembic@1.20.1",
       "scope": "required"
     },
     {
@@ -70,8 +70,8 @@
     {
       "type": "library",
       "name": "asyncpg",
-      "version": "0.30.0",
-      "purl": "pkg:pypi/asyncpg@0.30.0",
+      "version": "0.32.0",
+      "purl": "pkg:pypi/asyncpg@0.32.0",
       "scope": "required"
     },
     {
@@ -84,8 +84,8 @@
     {
       "type": "library",
       "name": "celery",
-      "version": "5.4.0",
-      "purl": "pkg:pypi/celery@5.4.0",
+      "version": "5.7.0",
+      "purl": "pkg:pypi/celery@5.7.0",
       "scope": "required"
     },
     {
@@ -146,9 +146,9 @@
     },
     {
       "type": "library",
-      "name": "email_validator",
-      "version": "2.2.0",
-      "purl": "pkg:pypi/email-validator@2.2.0",
+      "name": "email-validator",
+      "version": "2.4.0",
+      "purl": "pkg:pypi/email-validator@2.4.0",
       "scope": "required"
     },
     {
@@ -168,8 +168,8 @@
     {
       "type": "library",
       "name": "fonttools",
-      "version": "4.60.2",
-      "purl": "pkg:pypi/fonttools@4.60.2",
+      "version": "4.69.1",
+      "purl": "pkg:pypi/fonttools@4.69.1",
       "scope": "required"
     },
     {
@@ -252,15 +252,15 @@
     {
       "type": "library",
       "name": "psycopg",
-      "version": "3.2.4",
-      "purl": "pkg:pypi/psycopg@3.2.4",
+      "version": "3.3.9",
+      "purl": "pkg:pypi/psycopg@3.3.9",
       "scope": "required"
     },
     {
       "type": "library",
       "name": "psycopg-binary",
-      "version": "3.2.4",
-      "purl": "pkg:pypi/psycopg-binary@3.2.4",
+      "version": "3.3.9",
+      "purl": "pkg:pypi/psycopg-binary@3.3.9",
       "scope": "required"
     },
     {
@@ -273,22 +273,22 @@
     {
       "type": "library",
       "name": "pydantic",
-      "version": "2.10.5",
-      "purl": "pkg:pypi/pydantic@2.10.5",
+      "version": "2.14.4",
+      "purl": "pkg:pypi/pydantic@2.14.4",
       "scope": "required"
     },
     {
       "type": "library",
       "name": "pydantic-settings",
-      "version": "2.7.1",
-      "purl": "pkg:pypi/pydantic-settings@2.7.1",
+      "version": "2.16.3",
+      "purl": "pkg:pypi/pydantic-settings@2.16.3",
       "scope": "required"
     },
     {
       "type": "library",
       "name": "pydantic_core",
-      "version": "2.27.2",
-      "purl": "pkg:pypi/pydantic-core@2.27.2",
+      "version": "2.50.5",
+      "purl": "pkg:pypi/pydantic-core@2.50.5",
       "scope": "required"
     },
     {
@@ -300,9 +300,9 @@
     },
     {
       "type": "library",
-      "name": "pyotp",
-      "version": "2.9.0",
-      "purl": "pkg:pypi/pyotp@2.9.0",
+      "name": "PyOTP",
+      "version": "2.12.1",
+      "purl": "pkg:pypi/pyotp@2.12.1",
       "scope": "required"
     },
     {
@@ -315,8 +315,8 @@
     {
       "type": "library",
       "name": "python-dateutil",
-      "version": "4.0.0",
-      "purl": "pkg:pypi/python-dateutil@4.0.0",
+      "version": "2.9.0.post0",
+      "purl": "pkg:pypi/python-dateutil@2.9.0.post0",
       "scope": "required"
     },
     {
@@ -329,8 +329,8 @@
     {
       "type": "library",
       "name": "python-multipart",
-      "version": "0.0.31",
-      "purl": "pkg:pypi/python-multipart@0.0.31",
+      "version": "0.0.34",
+      "purl": "pkg:pypi/python-multipart@0.0.34",
       "scope": "required"
     },
     {
@@ -343,8 +343,8 @@
     {
       "type": "library",
       "name": "qrcode",
-      "version": "8.0",
-      "purl": "pkg:pypi/qrcode@8.0",
+      "version": "8.2",
+      "purl": "pkg:pypi/qrcode@8.2",
       "scope": "required"
     },
     {
@@ -363,9 +363,16 @@
     },
     {
       "type": "library",
+      "name": "six",
+      "version": "1.17.0",
+      "purl": "pkg:pypi/six@1.17.0",
+      "scope": "required"
+    },
+    {
+      "type": "library",
       "name": "SQLAlchemy",
-      "version": "2.0.36",
-      "purl": "pkg:pypi/sqlalchemy@2.0.36",
+      "version": "2.1.9",
+      "purl": "pkg:pypi/sqlalchemy@2.1.9",
       "scope": "required"
     },
     {
@@ -391,16 +398,16 @@
     },
     {
       "type": "library",
-      "name": "tzdata",
-      "version": "2026.6",
-      "purl": "pkg:pypi/tzdata@2026.6",
+      "name": "tzlocal",
+      "version": "5.4.5",
+      "purl": "pkg:pypi/tzlocal@5.4.5",
       "scope": "required"
     },
     {
       "type": "library",
       "name": "uvicorn",
-      "version": "0.34.0",
-      "purl": "pkg:pypi/uvicorn@0.34.0",
+      "version": "0.54.0",
+      "purl": "pkg:pypi/uvicorn@0.54.0",
       "scope": "required"
     },
     {
@@ -439,5 +446,5 @@
       "scope": "required"
     }
   ],
-  "serialNumber": "urn:uuid:a7e7078d-4051-5f83-8bc8-4e7ffecf3f46"
+  "serialNumber": "urn:uuid:2c8b8be8-747e-5722-a7a0-51ca859a5c8b"
 }
