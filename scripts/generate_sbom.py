@@ -64,6 +64,15 @@ def _timestamp() -> str:
     return moment.isoformat().replace("+00:00", "Z")
 
 
+#: Installers, not dependencies. `pip freeze --all` lists the packaging tooling itself,
+#: and its version is whatever `python -m pip install --upgrade pip` left in the
+#: environment — which is different on every CI run. Because the SBOM is compared with
+#: `--check`, including them made the check flap for a reason that says nothing about
+#: the application: the same commit produced a "stale SBOM" the day pip was released.
+#: These are deliberately not part of what the application ships.
+PACKAGING_TOOLING: frozenset[str] = frozenset({"pip", "setuptools", "wheel", "pkg-resources"})
+
+
 def _purl_clean(name: str) -> str:
     return name.replace("_", "-").lower()
 
@@ -84,6 +93,8 @@ def backend_components() -> list[dict]:
             continue
         name, _, version = line.partition("==")
         if not version:
+            continue
+        if _purl_clean(name) in PACKAGING_TOOLING:
             continue
         components.append(
             {

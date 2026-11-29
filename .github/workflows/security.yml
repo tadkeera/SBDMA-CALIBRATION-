@@ -131,15 +131,21 @@ jobs:
           cache: pip
           cache-dependency-path: backend/requirements*.txt
       - name: Install client + server tooling
-        # Pinned to the service's major version. `postgresql-client` on the runner
-        # tracks whatever Ubuntu ships (17 today, 18 next year), and an unpinned client
-        # is how this drill would break again the day the runner moves ahead of the
-        # service — with the same misleading error.
+        # The runner image already ships a PostgreSQL client, and it is the *right* one:
+        # ubuntu-26.04 carries 18, ubuntu-24.04 carries 16. Pinning a version by name
+        # (`postgresql-client-17`) failed outright on 26.04 — "Unable to locate package" —
+        # because the image's repositories carry whatever that image ships. The drill
+        # needs the client only to match the *service*, so the version is verified here
+        # rather than assumed, and restore_drill.py refuses the run if the archive
+        # outruns the server regardless.
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq postgresql-client-17
+          if ! command -v pg_dump >/dev/null; then
+            sudo apt-get install -y -qq postgresql-client
+          fi
           pg_dump --version
           pg_restore --version
+
       - name: Install the application (the drill verifies with its own verifier)
         working-directory: backend
         run: |

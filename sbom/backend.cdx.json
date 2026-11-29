@@ -8,7 +8,7 @@
       "name": "sbdma-calibration-api",
       "version": "2.5.3"
     },
-    "timestamp": "2026-11-29T19:25:38Z"
+    "timestamp": "2026-11-29T19:27:58Z"
   },
   "components": [
     {
@@ -237,13 +237,6 @@
     },
     {
       "type": "library",
-      "name": "pip",
-      "version": "26.2.2",
-      "purl": "pkg:pypi/pip@26.2.2",
-      "scope": "required"
-    },
-    {
-      "type": "library",
       "name": "prompt_toolkit",
       "version": "3.0.53",
       "purl": "pkg:pypi/prompt-toolkit@3.0.53",
@@ -439,5 +432,5 @@
       "scope": "required"
     }
   ],
-  "serialNumber": "urn:uuid:df17f489-10f8-504b-8b01-b1bc837dde79"
+  "serialNumber": "urn:uuid:03e2472e-e6ac-5956-b457-8fdaa907be8a"
 }
