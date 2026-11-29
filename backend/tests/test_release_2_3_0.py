@@ -277,8 +277,13 @@ async def test_certificate_prints_the_approval_state_of_both_tiers(
     assert "Analysis (analyst)" in printed
     assert "Calibration Manager" in printed
     assert "Approved" in printed, printed[:400]
-    assert "analyst.phys" in printed
-    assert "qa.officer" in printed
+    # 2.5.1 — the signature names the person, not the login handle the laboratory gave them
+    from tests.conftest import SEED_NAMES
+
+    assert SEED_NAMES["analyst.phys"] in printed, "the signer's full name is missing"
+    assert "analyst.phys" not in printed, "a login handle must not be printed as a signature"
+    assert SEED_NAMES["qa.officer"] in printed, "the approver's full name is missing"
+    assert "qa.officer" not in printed, "a login handle must not be printed as a signature"
     assert cert_hash in printed
 
 

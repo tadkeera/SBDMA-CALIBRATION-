@@ -46,6 +46,10 @@ PASSWORDS = {
 # was only green on a machine where the variables happened to be exported already.
 from app.seed.seed_users import SEED_USERS  # noqa: E402
 
+#: The register's English names, keyed by login. A report that prints a signature must print
+#: this, not the handle; tests assert against the same rows the seeder writes.
+SEED_NAMES = {username: name_en for username, _email, _ar, name_en, *_rest in SEED_USERS}
+
 _seed_env_keys = {username: env_key for username, *_rest, env_key in SEED_USERS}
 missing = sorted(set(PASSWORDS) - set(_seed_env_keys))
 if missing:  # pragma: no cover - guards the map above from drifting

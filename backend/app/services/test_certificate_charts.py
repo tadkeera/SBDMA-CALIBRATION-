@@ -340,11 +340,14 @@ def build_test_charts(
     return charts
 
 
-def chart_note(has_charts: bool) -> str:
-    if not has_charts:
-        return ""
-    return (
-        "Charts are drawn from the stored readings and computed results of this test "
-        "(raw_inputs_jsonb / calculated_outputs_jsonb). Dashed lines mark the acceptance "
-        "limit that was applied to the measurement; they are not fitted to the data."
-    )
+def chart_note(has_charts: bool) -> str:  # noqa: ARG001 - signature kept for callers
+    """No explanatory note is printed under the charts.
+
+    Release 2.5.1 removed it at the laboratory's request. The text explained where the
+    figures come from and that the dashed lines are the applied limit — useful to the person
+    building the certificate, noise on a signed document that already states its limits in
+    section 3. The function stays so that a caller reads as a sentence (the chart page is
+    asked for its note, and the answer is "there is none") rather than the caller learning
+    the shape of the renderer.
+    """
+    return ""

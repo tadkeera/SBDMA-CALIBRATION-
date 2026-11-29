@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Any
 
@@ -108,9 +108,37 @@ class ExportService:
             for code, limit in rows
         ]
 
+    #: The laboratory stamps its records in Aden time, and Aden is a fixed UTC+3 with no
+    #: daylight saving — so a constant offset is the whole rule, not an approximation of one.
+    #: A signed certificate that prints "…Z" is asking its reader to do arithmetic before it
+    #: can be compared with the bench log or with the audit trail the auditor is holding, and
+    #: a reader who does that arithmetic wrong reads a signature as having happened an hour
+    #: or three hours earlier than it did. The offset is printed with the time so nothing is
+    #: left to infer.
+    LAB_TZ = timezone(timedelta(hours=3), "UTC+03:00")
+
     @staticmethod
     def _iso(value: datetime | None) -> str | None:
-        return value.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ") if value else None
+        if value is None:
+            return None
+        if value.tzinfo is None:
+            value = value.replace(tzinfo=timezone.utc)
+        return value.astimezone(ExportService.LAB_TZ).strftime("%Y-%m-%dT%H:%M:%S+03:00")
+
+    @staticmethod
+    def _signer(user: Any) -> str:
+        """Who signs: the person's name, as the register spells it in Latin script.
+
+        The certificate used to print ``username``, which is a login handle — ``lab-analysis``
+        or ``admin`` — and a signature that reads as a handle is not a signature a reader can
+        attribute to a human being. The register already holds ``full_name_en`` next to
+        ``full_name_ar``; this prints the English one and falls back to the handle only when
+        the row is missing entirely.
+        """
+        if user is None:
+            return "—"
+        name = (getattr(user, "full_name_en", None) or "").strip()
+        return name or user.username
 
     def _common_payload(self, data: dict[str, Any], kind: str) -> dict[str, Any]:
         run: CalibrationRun = data["run"]
@@ -129,21 +157,21 @@ class ExportService:
             {
                 "role": "Analyst",
                 "role_ar": "المحلل",
-                "name": users[run.analyst_id].username if run.analyst_id in users else str(run.analyst_id),
+                "name": ExportService._signer(users.get(run.analyst_id)) if run.analyst_id else "—",
                 "at": self._iso(run.started_at),
                 "meaning": "Executed the calibration and captured raw data",
             },
             {
                 "role": "Supervisor review",
                 "role_ar": "مشرف المختبر",
-                "name": users[run.reviewer_id].username if run.reviewer_id in users else "—",
+                "name": ExportService._signer(users.get(run.reviewer_id)),
                 "at": self._iso(run.reviewed_at),
                 "meaning": "Supervisor reviewed the calculations and compliance with the protocol",
             },
             {
                 "role": "QA approver",
                 "role_ar": "معتمد ضمان الجودة",
-                "name": users[run.qa_approver_id].username if run.qa_approver_id in users else "—",
+                "name": ExportService._signer(users.get(run.qa_approver_id)),
                 "at": self._iso(run.qa_approved_at),
                 "meaning": "Approved the run; results are now locked and immutable",
             },
@@ -457,7 +485,7 @@ class ExportService:
         approver = users.get(run.qa_approver_id) if run.qa_approver_id in users else None
         return {
             "analyst": {
-                "name": analyst.username if analyst else "—",
+                "name": ExportService._signer(analyst),
                 "at": ExportService._iso(run.started_at),
                 "status": "Executed",
             },
@@ -465,12 +493,12 @@ class ExportService:
             # approval path reads it), but the certificate prints two offices: the analyst who
             # entered the readings and the calibration manager who approved them.
             "review": {
-                "name": reviewer.username if reviewer else "—",
+                "name": ExportService._signer(reviewer),
                 "at": ExportService._iso(run.reviewed_at),
                 "status": "Recorded" if run.reviewed_at else "Not recorded",
             },
             "qa": {
-                "name": approver.username if approver else "—",
+                "name": ExportService._signer(approver),
                 "at": ExportService._iso(run.qa_approved_at),
                 "status": "Approved" if run.qa_approved_at else "Pending Approval",
             },

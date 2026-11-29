@@ -19,6 +19,7 @@ taken from the client, so the document cannot be printed from an unsaved screen.
 from __future__ import annotations
 
 import io
+from datetime import datetime
 from typing import Any
 
 from reportlab.lib import colors
@@ -102,6 +103,7 @@ def _grid_table(
     *,
     verdict_col: int | None = None,
     status_col: int | None = None,
+    nowrap_col: int | None = None,
 ) -> Table:
     data = [[Paragraph(f"<b>{h}</b>", st["cellb"]) for h in header]]
     style = [
@@ -118,6 +120,15 @@ def _grid_table(
             cells[status_col] = Paragraph(
                 f'<font color="{tone.hexval().replace("0x", "#")}"><b>{row[status_col]}</b></font>',
                 st["cell"],
+            )
+        if nowrap_col is not None and len(row) > nowrap_col:
+            # A timestamp is one value, not two fields. Left to wrap, "2026-11-29 09:46:28
+            # UTC+3" breaks after the seconds and prints the zone on a second line, which a
+            # reader skims as a separate column — so the cell is given paper it cannot
+            # exceed instead of a width it is trusted to respect.
+            cells[nowrap_col] = Paragraph(
+                str(row[nowrap_col]),
+                ParagraphStyle("nowrap", parent=st["cell"], wordWrap=None),
             )
         if verdict_col is not None and len(row) > verdict_col:
             colour = _verdict_color(str(row[verdict_col]))
@@ -308,32 +319,18 @@ def build_test_certificate_pdf(payload: dict[str, Any]) -> bytes:
         if charts:
             story.append(Spacer(1, 1.8 * mm))
 
-        # ── conformity statement ──────────────────────────────────────────
-        statement = (
-            f"The measurement described above was performed on the instrument identified in section 1 against "
-            f"{payload['protocol']['code']} version {payload['protocol']['version']} and evaluated against the "
-            f"acceptance limits stated in section 3. The verdict recorded for test {test['code']} is "
-            f"<b>{status}</b>. Results are traceable to the reference standard identified in section 1 and are "
-            f"reported by the laboratory under ISO/IEC 17025:2017 §7.8."
-        )
-        box = Table(
-            [[Paragraph(statement, ParagraphStyle("stmt", parent=st["cell"], fontSize=8, leading=9.9))]],
-            colWidths=[None],
-        )
-        box.setStyle(
-            TableStyle(
-                [
-                    ("BOX", (0, 0), (-1, -1), 0.6, colour),
-                    ("BACKGROUND", (0, 0), (-1, -1), colors.HexColor("#fbfcfd")),
-                    ("LEFTPADDING", (0, 0), (-1, -1), 6),
-                    ("RIGHTPADDING", (0, 0), (-1, -1), 6),
-                    ("TOPPADDING", (0, 0), (-1, -1), 4.2),
-                    ("BOTTOMPADDING", (0, 0), (-1, -1), 4.2),
-                ]
-            )
-        )
+        # ── conformity statement: removed in 2.5.1 ────────────────────────
+        # The certificate used to print a paragraph under the charts restating what sections
+        # 1, 3 and the verdict already say ("performed on the instrument identified in section
+        # 1 … evaluated against the limits stated in section 3 … the verdict for test T01 is
+        # PASS … ISO/IEC 17025:2017 §7.8"). The laboratory asked for it to go: on a signed
+        # document a sentence that repeats four other parts of the same page reads as boilerplate
+        # and invites a reader to skim the parts that matter. The record is unchanged — the
+        # instrument, the protocol version, the applied limits and the verdict are all printed
+        # and stored where they were; only the restatement is gone.
+
         # ── signatures ────────────────────────────────────────────────────
-        # The closing block — conformity statement, the three signatures, the
+        # The closing block — the status line, the two signatures, the
         # fingerprint — is kept together: a signature table that breaks between the
         # analyst and the QA approver is exactly the thing an assessor queries. When
         # the block does not fit under section 3 it starts a second page as a whole.
@@ -347,8 +344,22 @@ def build_test_certificate_pdf(payload: dict[str, Any]) -> bytes:
         analyst_state = approval.get("analyst", {})
 
         def stamp(entry: dict[str, Any]) -> str:
+            """Aden time, spelt out.
+
+            The payload carries an ISO-8601 instant with an explicit offset
+            (``2026-11-29T18:56:07+03:00``). Printed raw, that is precision the reader has to
+            decode; printed as ``… UTC`` it is simply the wrong clock for this laboratory. The
+            instant is kept to the second and the zone is named, so a signature can be compared
+            with a bench log without arithmetic.
+            """
             at = entry.get("at")
-            return (at or "—").replace("T", " ").replace("Z", " UTC") if at else "—"
+            if not at:
+                return "—"
+            try:
+                parsed = datetime.fromisoformat(str(at))
+            except ValueError:
+                return str(at)
+            return parsed.strftime("%Y-%m-%d %H:%M:%S UTC+3")
 
         def line(entry: dict[str, Any], approved: bool) -> str:
             return "✔ electronically signed" if approved else "______________"
@@ -364,7 +375,7 @@ def build_test_certificate_pdf(payload: dict[str, Any]) -> bytes:
                 analyst_state.get("status", "Executed"),
                 analyst_state.get("name", "—"),
                 stamp(analyst_state),
-                "✔ " + str(analyst_state.get("at") or "recorded")[:10] if analyst_state.get("at") else "—",
+                line(analyst_state, bool(analyst_state.get("at"))) if analyst_state.get("at") else "—",
             ],
             [
                 "Calibration Manager",
@@ -375,16 +386,20 @@ def build_test_certificate_pdf(payload: dict[str, Any]) -> bytes:
             ],
         ]
         closing: list[Any] = [
-            Spacer(1, 1.2 * mm),
-            box,
             Spacer(1, 1.6 * mm),
             Paragraph("5 · Approval status and electronic signatures", st["h2"]),
             _grid_table(
                 st,
                 ["Office", "Status", "Signed by", "Date and time", "Signature"],
                 sig_rows,
-                widths=[26 * mm, 30 * mm, None, 34 * mm, 30 * mm],
+                # The date column is wide enough for the *whole* stamp — "2026-11-29 09:45:45 UTC+3" —
+                # because a signature time broken over two lines reads as two fields, and a
+                # reader who mis-reads a signature time is reading a different record. The
+                # signature column gives up the width it does not need ("✔ electronically
+                # signed" wraps happily; a timestamp does not).
+                widths=[24 * mm, 26 * mm, None, 52 * mm, 24 * mm],
                 status_col=1,
+                nowrap_col=3,
             ),
             Spacer(1, 2 * mm),
             Paragraph(

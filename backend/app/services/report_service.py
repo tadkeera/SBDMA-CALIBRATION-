@@ -173,6 +173,22 @@ FONT_AR = _arabic_face(_FONTS_DIR / "Cairo-Regular.ttf", FONT_BODY)
 FONT_AR_STRONG = _arabic_face(_FONTS_DIR / "Cairo-Bold.ttf", FONT_STRONG)
 
 
+def _local_stamp(value: str | None) -> str:
+    """``2026-11-29T18:56:07+03:00`` → ``2026-11-29 18:56:07 UTC+3``.
+
+    The payload already carries Aden time (the export service stamps it), so this only
+    reformats the instant for the page. A missing signature reads as a missing signature and
+    not as an empty clock.
+    """
+    if not value:
+        return "— not signed —"
+    try:
+        parsed = datetime.fromisoformat(str(value))
+    except ValueError:
+        return str(value)
+    return parsed.strftime("%Y-%m-%d %H:%M:%S UTC+3")
+
+
 def ar(text: str) -> str:
     """Shape and reorder Arabic text for ReportLab's logical-order renderer."""
     if not text:
@@ -728,7 +744,7 @@ def build_certificate_pdf(payload: dict[str, Any]) -> bytes:
     sig_rows = [[
         Paragraph(f'<b>Role</b> <font size=6 color="#7a868f">{ar("الدور")}</font>', st["cellb"]),
         Paragraph("<b>Name</b>", st["cellb"]),
-        Paragraph("<b>Signature timestamp (UTC)</b>", st["cellb"]),
+        Paragraph("<b>Signature timestamp (UTC+3)</b>", st["cellb"]),
         Paragraph("<b>Meaning</b>", st["cellb"]),
     ]]
     for sig in signatures:
@@ -737,7 +753,7 @@ def build_certificate_pdf(payload: dict[str, Any]) -> bytes:
         sig_rows.append([
             Paragraph(sig["role"], st["cell"]),
             Paragraph(sig["name"], st["cell"]),
-            Paragraph(sig["at"] or "— not signed —", st["cell"]),
+            Paragraph(_local_stamp(sig["at"]), st["cell"]),
             Paragraph(mix(sig["meaning"], sig["role_ar"]), st["cell"]),
         ])
     sig_table = Table(sig_rows, colWidths=[36 * mm, 34 * mm, 42 * mm, None], repeatRows=1)

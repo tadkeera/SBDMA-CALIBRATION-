@@ -277,3 +277,62 @@ async def test_unknown_run_returns_404(client, qa, path):
         headers=qa["hash"],
     )
     assert response.status_code == 404
+
+
+# ─────────────── 2.5.1 · the certificate the laboratory asked for ────────────
+
+
+async def test_the_certificate_keeps_aden_time_and_the_signers_name(
+    client, analyst, reviewer, qa, instrument_id
+):
+    """Four changes the laboratory asked for, checked on the bytes it receives.
+
+    * the chart note is gone (it explained the renderer to the reader of a signed record);
+    * the conformity paragraph is gone (it restated sections 1, 3 and the verdict);
+    * signature times are Aden time, printed as such — not ``…Z``, not ``… UTC``;
+    * "Signed by" carries the person's English full name, never the login handle.
+    """
+    run_id, _ = await _approved_run(client, analyst, reviewer, qa, instrument_id)
+    response = await client.get(
+        f"/api/v1/reports/runs/{run_id}/certificate.pdf", headers=qa["hash"]
+    )
+    assert response.status_code == 200, response.text
+    text = _pdf_text(response.content)
+
+    # ── the two removed passages are not printed ──────────────────────────
+    for gone in (
+        "Charts are drawn from the stored readings",
+        "they are not fitted to the data",
+        "evaluated against the acceptance limits stated in section 3",
+        "ISO/IEC 17025:2017 §7.8",
+    ):
+        assert gone not in text, f"still printed: {gone}"
+
+    # ── the clock is Aden time and says so ────────────────────────────────
+    assert "UTC+3" in text, "the signature clock must name the zone it was taken in"
+    assert " UTC" + ")" not in text  # no bare "UTC" label survived
+    # a stamp in the shape "2026-11-29 21:44:03 UTC+3" — local, to the second
+    import re
+
+    assert re.search(r"\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} UTC\+3", text), "no local stamp found"
+
+    # ── the signature carries a name, not a handle ────────────────────────
+    # The seeded analyst is analyst.phys and the approver is qa.officer; the register's
+    # English names are what must be printed beside their offices.
+    from tests.conftest import SEED_NAMES  # noqa: PLC0415 - asserted where it is used
+
+    assert SEED_NAMES["analyst.phys"] in text, "the analyst's full English name is missing"
+    assert SEED_NAMES["qa.officer"] in text, "the approver's full English name is missing"
+
+
+async def test_the_aden_offset_is_three_hours_ahead_of_utc():
+    """The offset is the fact, not a guess: 00:00Z is 03:00 in Aden the same day."""
+    from datetime import datetime, timezone
+
+    from app.services.export_service import ExportService
+
+    noon_utc = datetime(2026, 11, 29, 12, 0, 0, tzinfo=timezone.utc)
+    assert ExportService._iso(noon_utc) == "2026-11-29T15:00:00+03:00"
+    # a naive value is read as UTC rather than silently shifted twice
+    assert ExportService._iso(datetime(2026, 11, 29, 12, 0, 0)) == "2026-11-29T15:00:00+03:00"
+    assert ExportService._iso(None) is None
