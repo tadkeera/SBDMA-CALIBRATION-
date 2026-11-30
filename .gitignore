@@ -1,0 +1,41 @@
+# dependencies
+node_modules/
+.venv/
+__pycache__/
+*.py[cod]
+
+# builds
+.next/
+out/
+build/
+dist/
+tsconfig.tsbuildinfo
+
+# env & secrets
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+certs/
+
+# runtime
+*.log
+storage/
+backups/
+.DS_Store
+.vscode/
+.idea/
+
+# local database dumps and seed credential dumps
+*.sql.gz
+sbdma-seed-credentials.txt
+
+# coverage artefacts
+.coverage
+coverage.xml
+
+# end-to-end suite artefacts
+playwright-report/
+test-results/
+e2e/.auth/
