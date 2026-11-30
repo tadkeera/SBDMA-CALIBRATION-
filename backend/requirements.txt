@@ -16,7 +16,7 @@ pyjwt==2.15.1
 # that did not touch MFA still passed. CI caught it; this line is why it cannot happen
 # again.
 cryptography==50.0.2
-pyotp==2.12.1
+pyotp==2.12.2
 argon2-cffi==25.1.0
 psycopg[binary]==3.3.9
 email-validator==2.4.0
