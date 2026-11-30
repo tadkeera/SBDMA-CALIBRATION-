@@ -261,6 +261,10 @@ def line_chart(
     plot.yValueAxis.visibleGrid = True
 
     all_values = [y for _n, points, _c in series for _x, y in points if y is not None]
+    # The acceptance lines are part of what the reader came to see, so they are included
+    # when the window is chosen. Fitting the window to the data alone pushed a ±2 °C band
+    # off a chart whose readings sit within 0.2 °C, and a limit that is not in frame reads
+    # as "no limit applied" — the opposite of what the figure is for.
     window_low, window_high = _axis_window(all_values + [v for v in (limits or []) if v is not None])
     plot.yValueAxis.valueMin = window_low
     plot.yValueAxis.valueMax = window_high
@@ -301,7 +305,11 @@ def line_chart(
             )
     if len(series) > 1:
         legend = Legend()
-        legend.x = plot.x + 30
+        # The first swatch was landing on top of the y-axis name, so the key read as
+        # "T set [green] T display ..." with a colour that belonged to no label. Shifting
+        # the key clear of the axis name costs nothing and makes each swatch sit before
+        # the series it names.
+        legend.x = plot.x + (58 if y_label else 30)
         legend.y = drawing.height - 26
         legend.fontName = FONT_BODY
         legend.fontSize = 6.4

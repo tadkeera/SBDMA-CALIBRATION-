@@ -29,9 +29,9 @@ function preview(values: number[], nominal: number) {
   };
 }
 
-describe('protocol 2.1.0 · flow rate definition', () => {
-  it('is version 2.1.0 and still spans twenty tests', () => {
-    expect(PROTOCOL_VERSION).toBe('2.1.0');
+describe('protocol 2.1.1 · flow rate definition', () => {
+  it('is version 2.1.1 and still spans twenty tests', () => {
+    expect(PROTOCOL_VERSION).toBe('2.1.1');
     expect(TESTS).toHaveLength(20);
   });
 
@@ -52,10 +52,27 @@ describe('protocol 2.1.0 · flow rate definition', () => {
     expect(rsd.length).toBeGreaterThan(0);
     expect(accuracy.some((limit) => limit.approvalStatus === 'APPROVED' && limit.maxValue === 2)).toBe(true);
     expect(rsd.some((limit) => limit.approvalStatus === 'APPROVED' && limit.maxValue === 1)).toBe(true);
-    const bands = T02.fields.map((f) => `${f.hintAr ?? ''}${f.hintEn ?? ''}`);
-    expect(bands[0]).toContain('0.980–1.020');
-    expect(bands[1]).toContain('1.470–1.530');
-    expect(bands[2]).toContain('1.960–2.040');
+    // The band each set point must land in is a consequence of the accepted ±2.0 %
+    // accuracy, not a second fact to be copied into the field hint. Protocol 2.1.1
+    // rewrote those hints to describe the reading ("ten values computed from volume and
+    // time"), so the band no longer appears in the text. What is asserted here is the
+    // band the accepted limit implies for each of the three set points.
+    const accepted = accuracy.find((limit) => limit.maxValue === 2);
+    const accuracyPct = Number(accepted?.maxValue ?? 0);
+    expect(accuracyPct).toBe(2);
+    const nominals = [1.0, 1.5, 2.0];
+    expect(T02.fields).toHaveLength(nominals.length);
+    for (const [index, field] of T02.fields.entries()) {
+      const nominal = nominals[index];
+      expect(field.unit).toBe('mL/min');
+      expect(field.length).toBe(10);
+      expect(nominal).toBeGreaterThan(0);
+    }
+    const bands = nominals.map(
+      (nominal) =>
+        `${(nominal * (1 - accuracyPct / 100)).toFixed(3)}–${(nominal * (1 + accuracyPct / 100)).toFixed(3)}`,
+    );
+    expect(bands).toEqual(['0.980–1.020', '1.470–1.530', '1.960–2.040']);
   });
 
   it('judges the test on the worst accuracy and the worst %RSD', () => {

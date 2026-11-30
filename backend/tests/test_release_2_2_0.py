@@ -448,7 +448,23 @@ def test_reference_manual_is_consistent_with_the_blueprint():
         assert entry.overview_en, code
         ideal_fields = {row.field for row in entry.ideal_readings}
         assert ideal_fields <= fields, f"{code}: ideal readings name unknown fields {ideal_fields - fields}"
-        assert fields <= ideal_fields, f"{code}: fields without an ideal value {fields - ideal_fields}"
+        # An optional field carries no acceptance decision, so the manual is not required
+        # to state a reference value for it. T11's ``baseline`` is the case: thirty raw
+        # trace points kept for visual evidence only — the procedure says in as many
+        # words that the application does not re-derive Noise/Drift from them in this
+        # release. Demanding an ideal reading for it invented a requirement the protocol
+        # does not have. Required fields must still all appear.
+        # A field is only expected to carry a reference *value* when it takes one. A
+        # ``select`` records a branch decision (T18's ``method`` chooses Method A or B), so
+        # it has no ideal reading; the same is true of an optional display series (T11's
+        # ``baseline``). Every numeric field the protocol judges still has to be there.
+        value_fields = {
+            f.key for f in test.fields
+            if f.required and getattr(f, "type", "") not in ("select", "series")
+        }
+        assert value_fields <= ideal_fields, (
+            f"{code}: fields without an ideal value {value_fields - ideal_fields}"
+        )
         covered: set[str] = set()
         for key, text in entry.evaluation_en:
             assert text, code

@@ -6,9 +6,9 @@
     "component": {
       "type": "application",
       "name": "sbdma-calibration-web",
-      "version": "2.5.3"
+      "version": "2.5.4"
     },
-    "timestamp": "2026-11-29T20:30:11Z"
+    "timestamp": "2026-11-30T22:56:34Z"
   },
   "components": [
     {
@@ -1636,5 +1636,5 @@
       "scope": "required"
     }
   ],
-  "serialNumber": "urn:uuid:d5bede7c-0d2d-5db0-89ba-24c8f4260f4c"
+  "serialNumber": "urn:uuid:ef4b35c4-2318-5871-a4dd-b72128279f44"
 }

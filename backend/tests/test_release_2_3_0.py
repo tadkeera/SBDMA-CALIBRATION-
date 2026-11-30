@@ -160,7 +160,7 @@ async def test_definition_returns_set_points_limits_and_band(client, analyst):
     assert data["readings_per_set_point"] == 10
     # the limit rows are named, so the page can link to the governance record
     assert data["limits"]["accuracy"]["approval_status"] == "APPROVED"
-    assert data["protocol_version"] == "2.1.0"
+    assert data["protocol_version"] == "2.1.1"
 
 
 async def test_definition_is_refused_without_a_session(client):

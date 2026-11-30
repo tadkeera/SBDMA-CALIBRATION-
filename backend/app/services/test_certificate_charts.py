@@ -153,18 +153,35 @@ def build_test_charts(
         return charts
 
     if chart == "gradient":
-        levels = ["10", "50", "90", "100"]
-        actual = [_numeric(outputs.get(f"actual_{level}")) for level in levels]
-        deviation = [_numeric(outputs.get(f"dev_{level}")) for level in levels]
-        charts.append(
-            bar_chart(
-                title=f"{code} · Gradient proportioning accuracy",
-                subtitle="Measured proportion at each programmed step",
-                labels=[f"{level} %" for level in levels],
-                series=[("measured %", actual, BRAND), ("deviation %", deviation, ACCENT)],
-                unit="%",
+        # VAL-REP-01. The protocol computes a deviation at 10, 50 and 90 % only: the
+        # formulas are ``actual_N = (h_N - h_0) / (h_100 - h_0)`` and ``dev_N`` for
+        # N ∈ {10, 50, 90}. 100 % is the normalisation point of that ratio, not an
+        # independent measurement — it is 100 by construction and its deviation is 0 by
+        # construction. Listing it here made the certificate print a fourth category
+        # whose two series had no values behind them, so the figure disagreed with the
+        # calculation it was supposed to show. The steps are read from the stored outputs
+        # rather than hard-coded, so the figure cannot drift from the engine again: a
+        # level appears only when the engine actually evaluated it.
+        levels = [
+            str(n) for n in (10, 50, 90)
+            if f"actual_{n}" in outputs or f"dev_{n}" in outputs
+        ]
+        if levels:
+            actual = [_numeric(outputs.get(f"actual_{level}")) for level in levels]
+            deviation = [_numeric(outputs.get(f"dev_{level}")) for level in levels]
+            charts.append(
+                bar_chart(
+                    title=f"{code} · Gradient proportioning accuracy",
+                    subtitle=(
+                        "Measured proportion and deviation at the three programmed steps "
+                        "the protocol evaluates (100 % is the normalisation reference, "
+                        "not a measurement)"
+                    ),
+                    labels=[f"{level} %" for level in levels],
+                    series=[("measured %", actual, BRAND), ("deviation %", deviation, ACCENT)],
+                    unit="%",
+                )
             )
-        )
         return charts
 
     if chart == "linearity":
@@ -265,22 +282,122 @@ def build_test_charts(
         return charts
 
     if chart == "temperature":
-        categories = ["set", "display", "reference"]
-        values = [
-            _numeric(outputs.get("t_set")),
-            _numeric(outputs.get("t_display")),
-            _numeric(outputs.get("t_ref_corrected")),
-        ]
-        if any(value is not None for value in values):
+        # VAL-REP-02. ``t_set``, ``t_display`` and ``t_ref_raw`` are series of four
+        # points each — four programmed oven temperatures. The old branch read them with
+        # ``_numeric``, which returns None for a list, so all three values collapsed and
+        # the test produced no figure at all. It also looked for ``t_ref_corrected`` in
+        # the calculated outputs, but that key is an element-wise series the engine keeps
+        # in ``raw_inputs``, so even a scalar reading would have missed it.
+        #
+        # The corrected reference is rebuilt here exactly as the protocol defines it,
+        # ``t_ref_corrected = t_ref_raw + ref_offset``, from the same two stored inputs the
+        # engine used. Recomputing an addition is not re-deriving a measurement: no
+        # acceptance decision depends on it, and the stored outputs remain the authority
+        # for ``error_set`` and ``error_display``, which are printed in the table.
+        t_set = _series_values(raw.get("t_set"))
+        t_display = _series_values(raw.get("t_display"))
+        t_ref_raw = _series_values(raw.get("t_ref_raw"))
+        offset = _numeric(raw.get("ref_offset")) or 0.0
+        # Prefer an element-wise corrected series if one was stored, and fall back to the
+        # protocol's own definition only when it was not.
+        t_ref = _series_values(raw.get("t_ref_corrected"))
+        if not t_ref:
+            t_ref = [None if value is None else value + offset for value in t_ref_raw]
+
+        points = max(len(t_set), len(t_display), len(t_ref))
+
+        def pad(series: list[float | None]) -> list[float | None]:
+            return series + [None] * (points - len(series))
+
+        # T07 shares this chart name but records single readings, not a four-point
+        # series. One point per series is a bar comparison, not a line: a polyline needs
+        # two. Branching on the number of points keeps both tests on a figure that
+        # actually exists rather than crashing the certificate for one of them.
+        if points == 1:
+            # Only the channels this test actually recorded are drawn. T07 has no display
+            # channel at all, and printing a category with no reading behind it is the
+            # same defect VAL-REP-01 raised for T04 — an empty bar the reader cannot tell
+            # from a zero.
+            channels = [
+                ("set", t_set), ("display", t_display), ("corrected reference", t_ref),
+            ]
+            present = [(label, series[0]) for label, series in channels if series and series[0] is not None]
+            if present:
+                charts.append(
+                    bar_chart(
+                        title=f"{code} · Temperature: set, indicated and reference",
+                        subtitle=(
+                            "Single reading per channel · the reference is corrected with "
+                            "its calibration certificate"
+                        ),
+                        labels=[label for label, _value in present],
+                        series=[("°C", [value for _label, value in present], BRAND)],
+                        unit="°C",
+                    )
+                )
+            return charts
+
+        if points:
+            t_set, t_display, t_ref = pad(t_set), pad(t_display), pad(t_ref)
+            # The x axis is the *programmed* temperature, which is what the technician
+            # actually set; the three series are plotted against it so a reader can see,
+            # at each step, how far the display and the reference sat from the set point.
+            xs = [value if value is not None else float(index + 1)
+                  for index, value in enumerate(t_set)]
             charts.append(
-                bar_chart(
-                    title=f"{code} · Temperature: set, indicated and reference",
-                    subtitle="The reference has been corrected with its calibration certificate",
-                    labels=categories,
-                    series=[("°C", values, BRAND)],
-                    unit="°C",
+                line_chart(
+                    title=f"{code} · Oven temperature across the four set points",
+                    subtitle=(
+                        f"{points} programmed points · set, indicated and "
+                        "certificate-corrected reference (°C)"
+                    ),
+                    series=[
+                        ("T set", list(zip(xs, t_set)), BRAND),
+                        ("T display", list(zip(xs, t_display)), ACCENT),
+                        ("T ref (corrected)", list(zip(xs, t_ref)), PALETTE[2]),
+                    ],
+                    x_label="set point °C",
+                    y_label="°C",
                 )
             )
+            # The absolute chart above is the honest picture of the measurement, and on a
+            # conforming oven the three series are a few tenths of a degree apart — so they
+            # draw as one line and the reader cannot see what was judged. The limits this
+            # test applies are on the *differences* (error_set, error_display), so those are
+            # plotted separately against the accepted band. Same stored points, no
+            # recomputation beyond the two subtractions the protocol itself defines.
+            error_series = []
+            for label, other in (("T display − T set", t_display), ("T ref − T set", t_ref)):
+                pairs = [
+                    (x, None if (a is None or b is None) else a - b)
+                    for x, a, b in zip(xs, other, t_set)
+                ]
+                if any(y is not None for _x, y in pairs):
+                    error_series.append((label, pairs, PALETTE[len(error_series) + 1]))
+            if error_series:
+                # The stored limit may be structured (max_value) or only printed
+                # ("≤ 2 °C"), depending on the row's age; ``_limit_bounds`` reads both,
+                # which is the same path the gauges already rely on.
+                limit_values = [
+                    bound for m in metrics
+                    if str(m.get("metric_key")) in ("error_set", "error_display")
+                    for bound in [_limit_bounds(m)[1]]
+                    if bound is not None
+                ]
+                band = [limit_values[0], -limit_values[0]] if limit_values else None
+                charts.append(
+                    line_chart(
+                        title=f"{code} · Deviation from the set point",
+                        subtitle=(
+                            "Each reading minus the programmed temperature · the dashed "
+                            "line is the applied acceptance limit"
+                        ),
+                        series=error_series,
+                        limits=band,
+                        x_label="set point °C",
+                        y_label="°C",
+                    )
+                )
         return charts
 
     # Everything else is judged on one number per metric: draw each metric against its

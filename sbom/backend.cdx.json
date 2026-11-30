@@ -6,9 +6,9 @@
     "component": {
       "type": "application",
       "name": "sbdma-calibration-api",
-      "version": "2.5.3"
+      "version": "2.5.4"
     },
-    "timestamp": "2026-11-29T20:30:11Z"
+    "timestamp": "2026-11-30T22:56:34Z"
   },
   "components": [
     {
@@ -446,5 +446,5 @@
       "scope": "required"
     }
   ],
-  "serialNumber": "urn:uuid:2c8b8be8-747e-5722-a7a0-51ca859a5c8b"
+  "serialNumber": "urn:uuid:3368729b-a678-5b21-b890-2fad2f5b9af9"
 }

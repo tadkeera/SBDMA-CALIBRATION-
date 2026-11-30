@@ -552,7 +552,7 @@ async def test_protocol_endpoint_returns_20_tests_and_95_limits(client, admin_se
     )
     assert response.status_code == 200
     data = response.json()["data"]
-    assert data["version"] == "2.1.0"
+    assert data["version"] == "2.1.1"
     assert len(data["tests"]) == 20
     assert sum(len(t["limits"]) for t in data["tests"]) == 95
     assert data["status"] == "APPROVED"
