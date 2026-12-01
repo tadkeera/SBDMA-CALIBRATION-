@@ -1,0 +1,693 @@
+{
+  "before": {
+    "T04-gap-dev90": {
+      "scenario": "T04 with dev_90 missing \u2014 finding A1",
+      "charts_drawn": 1,
+      "figures": [
+        {
+          "title": "T04 \u00b7 Gradient proportioning accuracy",
+          "subtitle": "Measured proportion and deviation at the three programmed steps the protocol evaluates (100 % is the normalisation reference, not a measurement)",
+          "series": [
+            [
+              10.2,
+              49.7,
+              90.4
+            ],
+            [
+              0.2,
+              -0.3,
+              null
+            ]
+          ],
+          "limits_printed": [],
+          "kind": "bar",
+          "categories": [
+            "10 %",
+            "50 %",
+            "90 %"
+          ],
+          "legend": [
+            "measured %",
+            "deviation %"
+          ]
+        }
+      ]
+    },
+    "T07-single": {
+      "scenario": "T07 single reading \u2014 must not regress",
+      "charts_drawn": 1,
+      "figures": [
+        {
+          "title": "T07 \u00b7 Temperature: set, indicated and reference",
+          "subtitle": "Single reading per channel \u00b7 the reference is corrected with its calibration certificate",
+          "series": [
+            [
+              4.0,
+              4.1000000000000005
+            ]
+          ],
+          "limits_printed": [],
+          "kind": "bar",
+          "categories": [
+            "set",
+            "corrected reference"
+          ],
+          "legend": [
+            "\u00b0C"
+          ]
+        }
+      ]
+    },
+    "T08-split-limits": {
+      "scenario": "T08 deviation series and limits \u2014 findings A2, A3",
+      "charts_drawn": 2,
+      "figures": [
+        {
+          "title": "T08 \u00b7 Oven temperature across the four set points",
+          "subtitle": "4 programmed points \u00b7 set, indicated and certificate-corrected reference (\u00b0C)",
+          "series": [
+            {
+              "x": [
+                25.0,
+                40.0,
+                50.0,
+                60.0
+              ],
+              "y": [
+                25.0,
+                40.0,
+                50.0,
+                60.0
+              ]
+            },
+            {
+              "x": [
+                25.0,
+                40.0,
+                50.0,
+                60.0
+              ],
+              "y": [
+                25.1,
+                39.9,
+                50.2,
+                59.8
+              ]
+            },
+            {
+              "x": [
+                25.0,
+                40.0,
+                50.0,
+                60.0
+              ],
+              "y": [
+                25.0,
+                40.050000000000004,
+                49.99,
+                60.040000000000006
+              ]
+            }
+          ],
+          "limits_printed": [],
+          "kind": "line",
+          "legend": [
+            "T set",
+            "T display",
+            "T ref (corrected)"
+          ]
+        },
+        {
+          "title": "T08 \u00b7 Deviation from the set point",
+          "subtitle": "Each reading minus the programmed temperature \u00b7 the dashed line is the applied acceptance limit",
+          "series": [
+            {
+              "x": [
+                25.0,
+                40.0,
+                50.0,
+                60.0
+              ],
+              "y": [
+                0.10000000000000142,
+                -0.10000000000000142,
+                0.20000000000000284,
+                -0.20000000000000284
+              ]
+            },
+            {
+              "x": [
+                25.0,
+                40.0,
+                50.0,
+                60.0
+              ],
+              "y": [
+                0.0,
+                0.05000000000000426,
+                -0.00999999999999801,
+                0.04000000000000625
+              ]
+            }
+          ],
+          "limits_printed": [
+            0.8,
+            -0.8
+          ],
+          "kind": "line",
+          "legend": [
+            "T display \u2212 T set",
+            "T ref \u2212 T set"
+          ]
+        }
+      ]
+    },
+    "T08-no-offset": {
+      "scenario": "T08 without ref_offset \u2014 finding A4",
+      "charts_drawn": 2,
+      "figures": [
+        {
+          "title": "T08 \u00b7 Oven temperature across the four set points",
+          "subtitle": "4 programmed points \u00b7 set, indicated and certificate-corrected reference (\u00b0C)",
+          "series": [
+            {
+              "x": [
+                25.0,
+                40.0,
+                50.0,
+                60.0
+              ],
+              "y": [
+                25.0,
+                40.0,
+                50.0,
+                60.0
+              ]
+            },
+            {
+              "x": [
+                25.0,
+                40.0,
+                50.0,
+                60.0
+              ],
+              "y": [
+                25.1,
+                39.9,
+                50.2,
+                59.8
+              ]
+            },
+            {
+              "x": [
+                25.0,
+                40.0,
+                50.0,
+                60.0
+              ],
+              "y": [
+                24.98,
+                40.03,
+                49.97,
+                60.02
+              ]
+            }
+          ],
+          "limits_printed": [],
+          "kind": "line",
+          "legend": [
+            "T set",
+            "T display",
+            "T ref (corrected)"
+          ]
+        },
+        {
+          "title": "T08 \u00b7 Deviation from the set point",
+          "subtitle": "Each reading minus the programmed temperature \u00b7 the dashed line is the applied acceptance limit",
+          "series": [
+            {
+              "x": [
+                25.0,
+                40.0,
+                50.0,
+                60.0
+              ],
+              "y": [
+                0.10000000000000142,
+                -0.10000000000000142,
+                0.20000000000000284,
+                -0.20000000000000284
+              ]
+            },
+            {
+              "x": [
+                25.0,
+                40.0,
+                50.0,
+                60.0
+              ],
+              "y": [
+                -0.019999999999999574,
+                0.030000000000001137,
+                -0.030000000000001137,
+                0.020000000000003126
+              ]
+            }
+          ],
+          "limits_printed": [],
+          "kind": "line",
+          "legend": [
+            "T display \u2212 T set",
+            "T ref \u2212 T set"
+          ]
+        }
+      ]
+    },
+    "T08-incomplete": {
+      "scenario": "T08 with three of four display readings \u2014 finding A5",
+      "charts_drawn": 2,
+      "figures": [
+        {
+          "title": "T08 \u00b7 Oven temperature across the four set points",
+          "subtitle": "4 programmed points \u00b7 set, indicated and certificate-corrected reference (\u00b0C)",
+          "series": [
+            {
+              "x": [
+                25.0,
+                40.0,
+                50.0,
+                60.0
+              ],
+              "y": [
+                25.0,
+                40.0,
+                50.0,
+                60.0
+              ]
+            },
+            {
+              "x": [
+                25.0,
+                40.0,
+                50.0
+              ],
+              "y": [
+                25.1,
+                39.9,
+                50.2
+              ]
+            },
+            {
+              "x": [
+                25.0,
+                40.0,
+                50.0,
+                60.0
+              ],
+              "y": [
+                25.0,
+                40.050000000000004,
+                49.99,
+                60.040000000000006
+              ]
+            }
+          ],
+          "limits_printed": [],
+          "kind": "line",
+          "legend": [
+            "T set",
+            "T display",
+            "T ref (corrected)"
+          ]
+        },
+        {
+          "title": "T08 \u00b7 Deviation from the set point",
+          "subtitle": "Each reading minus the programmed temperature \u00b7 the dashed line is the applied acceptance limit",
+          "series": [
+            {
+              "x": [
+                25.0,
+                40.0,
+                50.0
+              ],
+              "y": [
+                0.10000000000000142,
+                -0.10000000000000142,
+                0.20000000000000284
+              ]
+            },
+            {
+              "x": [
+                25.0,
+                40.0,
+                50.0,
+                60.0
+              ],
+              "y": [
+                0.0,
+                0.05000000000000426,
+                -0.00999999999999801,
+                0.04000000000000625
+              ]
+            }
+          ],
+          "limits_printed": [
+            0.8,
+            -0.8
+          ],
+          "kind": "line",
+          "legend": [
+            "T display \u2212 T set",
+            "T ref \u2212 T set"
+          ]
+        }
+      ]
+    }
+  },
+  "after": {
+    "T04-gap-dev90": {
+      "scenario": "T04 with dev_90 missing \u2014 finding A1",
+      "charts_drawn": 1,
+      "figures": [
+        {
+          "title": "T04 \u00b7 Gradient proportioning accuracy",
+          "subtitle": "Partial: 2 of 3 programmed steps available (10 %, 50 %) \u00b7 not plotted, one half of the category missing: 90 %",
+          "series": [
+            [
+              10.2,
+              49.7
+            ],
+            [
+              0.2,
+              -0.3
+            ]
+          ],
+          "limits_printed": [],
+          "kind": "bar",
+          "categories": [
+            "10 %",
+            "50 %"
+          ],
+          "legend": [
+            "measured %",
+            "deviation %"
+          ]
+        }
+      ]
+    },
+    "T07-single": {
+      "scenario": "T07 single reading \u2014 must not regress",
+      "charts_drawn": 1,
+      "figures": [
+        {
+          "title": "T07 \u00b7 Temperature: set, indicated and reference",
+          "subtitle": "Single reading per channel \u00b7 the reference is corrected with its calibration certificate",
+          "series": [
+            [
+              4.0,
+              4.1
+            ]
+          ],
+          "limits_printed": [],
+          "kind": "bar",
+          "categories": [
+            "set",
+            "corrected reference"
+          ],
+          "legend": [
+            "\u00b0C"
+          ]
+        }
+      ]
+    },
+    "T08-split-limits": {
+      "scenario": "T08 deviation series and limits \u2014 findings A2, A3",
+      "charts_drawn": 2,
+      "figures": [
+        {
+          "title": "T08 \u00b7 Oven temperature across the 4 programmed set points",
+          "subtitle": "4 programmed points \u00b7 set, indicated and corrected reference (\u00b0C)",
+          "series": [
+            {
+              "x": [
+                25.0,
+                40.0,
+                50.0,
+                60.0
+              ],
+              "y": [
+                25.0,
+                40.0,
+                50.0,
+                60.0
+              ]
+            },
+            {
+              "x": [
+                25.0,
+                40.0,
+                50.0,
+                60.0
+              ],
+              "y": [
+                25.1,
+                39.9,
+                50.2,
+                59.8
+              ]
+            },
+            {
+              "x": [
+                25.0,
+                40.0,
+                50.0,
+                60.0
+              ],
+              "y": [
+                25.0,
+                40.05,
+                49.99,
+                60.04
+              ]
+            }
+          ],
+          "limits_printed": [],
+          "kind": "line",
+          "legend": [
+            "T set",
+            "T display",
+            "T ref (corrected)"
+          ]
+        },
+        {
+          "title": "T08 \u00b7 Deviation from the corrected reference",
+          "subtitle": "Point-wise |T \u2212 T_ref,corrected| \u00b7 each series against its own applied limit (dashed)",
+          "series": [
+            {
+              "x": [
+                25.0,
+                40.0,
+                50.0,
+                60.0
+              ],
+              "y": [
+                0.0,
+                -0.05,
+                0.01,
+                -0.04
+              ]
+            },
+            {
+              "x": [
+                25.0,
+                40.0,
+                50.0,
+                60.0
+              ],
+              "y": [
+                0.1,
+                -0.15,
+                0.21,
+                -0.24
+              ]
+            }
+          ],
+          "limits_printed": [
+            2.0,
+            0.8,
+            -0.8,
+            -2.0
+          ],
+          "kind": "line",
+          "legend": [
+            "T_set \u2212 T_ref,corrected \u00b7 limit \u2264 0.8 \u00b0C",
+            "T_display \u2212 T_ref,corrected \u00b7 limit \u2264 2 \u00b0C"
+          ]
+        }
+      ]
+    },
+    "T08-no-offset": {
+      "scenario": "T08 without ref_offset \u2014 finding A4",
+      "charts_drawn": 1,
+      "figures": [
+        {
+          "title": "T08 \u00b7 Oven temperature across the 4 programmed set points",
+          "subtitle": "4 programmed points \u00b7 set, indicated and uncorrected raw reference (\u00b0C) \u00b7 ref_offset missing",
+          "series": [
+            {
+              "x": [
+                25.0,
+                40.0,
+                50.0,
+                60.0
+              ],
+              "y": [
+                25.0,
+                40.0,
+                50.0,
+                60.0
+              ]
+            },
+            {
+              "x": [
+                25.0,
+                40.0,
+                50.0,
+                60.0
+              ],
+              "y": [
+                25.1,
+                39.9,
+                50.2,
+                59.8
+              ]
+            },
+            {
+              "x": [
+                25.0,
+                40.0,
+                50.0,
+                60.0
+              ],
+              "y": [
+                24.98,
+                40.03,
+                49.97,
+                60.02
+              ]
+            }
+          ],
+          "limits_printed": [],
+          "kind": "line",
+          "legend": [
+            "T set",
+            "T display",
+            "T ref (uncorrected)"
+          ]
+        }
+      ]
+    },
+    "T08-incomplete": {
+      "scenario": "T08 with three of four display readings \u2014 finding A5",
+      "charts_drawn": 2,
+      "figures": [
+        {
+          "title": "T08 \u00b7 Oven temperature \u2014 incomplete series",
+          "subtitle": "Incomplete: t_display 3/4 \u00b7 only recorded points are drawn",
+          "series": [
+            {
+              "x": [
+                25.0,
+                40.0,
+                50.0,
+                60.0
+              ],
+              "y": [
+                25.0,
+                40.0,
+                50.0,
+                60.0
+              ]
+            },
+            {
+              "x": [
+                25.0,
+                40.0,
+                50.0
+              ],
+              "y": [
+                25.1,
+                39.9,
+                50.2
+              ]
+            },
+            {
+              "x": [
+                25.0,
+                40.0,
+                50.0,
+                60.0
+              ],
+              "y": [
+                25.0,
+                40.05,
+                49.99,
+                60.04
+              ]
+            }
+          ],
+          "limits_printed": [],
+          "kind": "line",
+          "legend": [
+            "T set",
+            "T display",
+            "T ref (corrected)"
+          ]
+        },
+        {
+          "title": "T08 \u00b7 Deviation from the corrected reference",
+          "subtitle": "Point-wise |T \u2212 T_ref,corrected| \u00b7 each series against its own applied limit (dashed)",
+          "series": [
+            {
+              "x": [
+                25.0,
+                40.0,
+                50.0,
+                60.0
+              ],
+              "y": [
+                0.0,
+                -0.05,
+                0.01,
+                -0.04
+              ]
+            },
+            {
+              "x": [
+                25.0,
+                40.0,
+                50.0
+              ],
+              "y": [
+                0.1,
+                -0.15,
+                0.21
+              ]
+            }
+          ],
+          "limits_printed": [
+            2.0,
+            0.8,
+            -0.8,
+            -2.0
+          ],
+          "kind": "line",
+          "legend": [
+            "T_set \u2212 T_ref,corrected \u00b7 limit \u2264 0.8 \u00b0C",
+            "T_display \u2212 T_ref,corrected \u00b7 limit \u2264 2 \u00b0C"
+          ]
+        }
+      ]
+    }
+  }
+}

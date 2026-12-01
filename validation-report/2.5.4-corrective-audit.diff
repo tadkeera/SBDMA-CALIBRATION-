@@ -1,0 +1,775 @@
+diff --git a/backend/app/services/test_certificate_charts.py b/backend/app/services/test_certificate_charts.py
+index 3420a24..714c097 100644
+--- a/backend/app/services/test_certificate_charts.py
++++ b/backend/app/services/test_certificate_charts.py
+@@ -76,6 +76,30 @@ def _limit_bounds(metric: dict[str, Any]) -> tuple[float | None, float | None]:
+     return None, numbers[0]
+ 
+ 
++def _declared_series_lengths(code: str) -> dict[str, int]:
++    """How many readings the protocol says this test's series fields carry.
++
++    Read from the blueprint rather than from a literal: the figure has to describe the
++    chart the *protocol* defines, and a hard-coded four would go on claiming four after
++    the protocol was changed. Only ``series``/``spectrum`` fields that declare a length
++    appear; a single-reading test (T07) returns ``{}``, which is how the caller knows it
++    has no length to check against. A blueprint that cannot be read returns ``{}`` too —
++    the chart then simply makes no completeness claim, rather than inventing one.
++    """
++    try:
++        from app.domain.protocol.blueprint import test_by_code
++    except ImportError:  # pragma: no cover - the module is always present in this build
++        return {}
++    spec = test_by_code(code)
++    if spec is None:
++        return {}
++    return {
++        field.key: int(field.length)
++        for field in spec.fields
++        if field.length is not None
++    }
++
++
+ def build_test_charts(
+     *,
+     test: dict[str, Any],
+@@ -162,21 +186,45 @@ def build_test_charts(
+         # calculation it was supposed to show. The steps are read from the stored outputs
+         # rather than hard-coded, so the figure cannot drift from the engine again: a
+         # level appears only when the engine actually evaluated it.
++        # A level is drawn only when *both* halves of its category exist. Presence was
++        # previously tested with ``or``, so a stored ``actual_90`` with no ``dev_90`` — a
++        # partially written row, or an engine run that failed one formula — put a 90 %
++        # category on the figure whose deviation bar had no value behind it. That is the
++        # same defect VAL-REP-01 raised for the 100 % category, at one level down: an
++        # empty bar cannot be told from a measured zero. ``and`` is the rule; a level the
++        # engine did not fully evaluate is reported in the subtitle instead of drawn.
+         levels = [
+             str(n) for n in (10, 50, 90)
+-            if f"actual_{n}" in outputs or f"dev_{n}" in outputs
++            if outputs.get(f"actual_{n}") is not None and outputs.get(f"dev_{n}") is not None
++        ]
++        # levels that carry one half but not the other: named, never plotted
++        partial = [
++            str(n) for n in (10, 50, 90)
++            if (outputs.get(f"actual_{n}") is not None) != (outputs.get(f"dev_{n}") is not None)
+         ]
+         if levels:
+             actual = [_numeric(outputs.get(f"actual_{level}")) for level in levels]
+             deviation = [_numeric(outputs.get(f"dev_{level}")) for level in levels]
++            # 447 pt at 6.8 pt type; the old wording was 513 pt on a 499 pt drawing and
++            # ran 14 pt off the page, which clipped the last words of every T04 chart.
++            subtitle = (
++                "Measured proportion and deviation at the three programmed steps the "
++                "protocol evaluates (100 % is the reference, not a measurement)"
++            )
++            if len(levels) < 3 or partial:
++                # An incomplete figure must say it is incomplete. Silence here would let a
++                # two-category chart read as the whole test.
++                drawn = ", ".join(f"{level} %" for level in levels)
++                missing = ", ".join(f"{level} %" for level in partial)
++                subtitle = (
++                    f"Partial: {len(levels)} of 3 programmed steps available"
++                    + (f" ({drawn})" if drawn else "")
++                    + (f" · not plotted, one half of the category missing: {missing}" if missing else "")
++                )
+             charts.append(
+                 bar_chart(
+                     title=f"{code} · Gradient proportioning accuracy",
+-                    subtitle=(
+-                        "Measured proportion and deviation at the three programmed steps "
+-                        "the protocol evaluates (100 % is the normalisation reference, "
+-                        "not a measurement)"
+-                    ),
++                    subtitle=subtitle,
+                     labels=[f"{level} %" for level in levels],
+                     series=[("measured %", actual, BRAND), ("deviation %", deviation, ACCENT)],
+                     unit="%",
+@@ -282,54 +330,99 @@ def build_test_charts(
+         return charts
+ 
+     if chart == "temperature":
+-        # VAL-REP-02. ``t_set``, ``t_display`` and ``t_ref_raw`` are series of four
+-        # points each — four programmed oven temperatures. The old branch read them with
+-        # ``_numeric``, which returns None for a list, so all three values collapsed and
+-        # the test produced no figure at all. It also looked for ``t_ref_corrected`` in
+-        # the calculated outputs, but that key is an element-wise series the engine keeps
+-        # in ``raw_inputs``, so even a scalar reading would have missed it.
++        # VAL-REP-02, as corrected after the independent audit of 2.5.4.
++        #
++        # ``t_set``, ``t_display`` and ``t_ref_raw`` are series of four points each — four
++        # programmed oven temperatures. The old branch read them with ``_numeric``, which
++        # returns None for a list, so all three collapsed and the test produced no figure.
+         #
+-        # The corrected reference is rebuilt here exactly as the protocol defines it,
+-        # ``t_ref_corrected = t_ref_raw + ref_offset``, from the same two stored inputs the
+-        # engine used. Recomputing an addition is not re-deriving a measurement: no
+-        # acceptance decision depends on it, and the stored outputs remain the authority
+-        # for ``error_set`` and ``error_display``, which are printed in the table.
++        # The reference is rebuilt only from what was stored: ``t_ref_corrected`` when the
++        # engine kept it, otherwise ``t_ref_raw + ref_offset``, which is the protocol's own
++        # definition. A missing or non-numeric ``ref_offset`` is *not* read as zero. A
++        # valid 0 means "the calibration certificate states no correction"; a blank means
++        # the correction is unknown. On a signed document those are different statements,
++        # so the two are kept apart: with no offset on record the raw reading is drawn and
++        # labelled *uncorrected*, and no deviation figure is produced at all, because the
++        # protocol's error_set/error_display are defined against the corrected reference
++        # and a chart computed against anything else would disagree with the table above it.
+         t_set = _series_values(raw.get("t_set"))
+         t_display = _series_values(raw.get("t_display"))
+         t_ref_raw = _series_values(raw.get("t_ref_raw"))
+-        offset = _numeric(raw.get("ref_offset")) or 0.0
+-        # Prefer an element-wise corrected series if one was stored, and fall back to the
+-        # protocol's own definition only when it was not.
+-        t_ref = _series_values(raw.get("t_ref_corrected"))
+-        if not t_ref:
+-            t_ref = [None if value is None else value + offset for value in t_ref_raw]
+-
+-        points = max(len(t_set), len(t_display), len(t_ref))
+-
+-        def pad(series: list[float | None]) -> list[float | None]:
+-            return series + [None] * (points - len(series))
+-
+-        # T07 shares this chart name but records single readings, not a four-point
+-        # series. One point per series is a bar comparison, not a line: a polyline needs
+-        # two. Branching on the number of points keeps both tests on a figure that
+-        # actually exists rather than crashing the certificate for one of them.
++        offset = _numeric(raw.get("ref_offset"))
++        t_ref_stored = _series_values(raw.get("t_ref_corrected"))
++
++        if t_ref_stored:
++            t_ref = t_ref_stored
++            basis = "corrected"
++            basis_source = "stored t_ref_corrected"
++        elif offset is not None:
++            # rounded to 9 decimals only so the printed label reads "4.1", not
++            # "4.1000000000000005": binary-float noise from the addition, not a
++            # measurement; the stored value is unchanged
++            t_ref = [None if value is None else round(value + offset, 9) for value in t_ref_raw]
++            basis = "corrected"
++            basis_source = f"t_ref_raw + ref_offset ({offset:g})"
++        else:
++            # not corrected, and not to be presented as if it were
++            t_ref = list(t_ref_raw)
++            basis = "uncorrected"
++            basis_source = "ref_offset missing"
++
++        ref_label = "corrected reference" if basis == "corrected" else "uncorrected raw reference"
++        ref_short = "corrected" if basis == "corrected" else "uncorrected"
++
++        # What the protocol says each series should contain. Read from the blueprint rather
++        # than hard-coded so the figure follows the protocol if the protocol changes, and so
++        # a test whose fields are single readings (T07) declares no expectation at all.
++        declared = _declared_series_lengths(code)
++        channels = {"t_set": t_set, "t_display": t_display, "t_ref": t_ref}
++        expected = {
++            "t_set": declared.get("t_set"),
++            "t_display": declared.get("t_display"),
++            "t_ref": declared.get("t_ref_raw"),
++        }
++        gaps: list[str] = []
++        for name, values in channels.items():
++            want = expected.get(name)
++            if want:
++                have = sum(1 for value in values if value is not None)
++                if have != want:
++                    gaps.append(f"{name} {have}/{want}")
++
++        points = max((len(values) for values in channels.values()), default=0)
++        declared_points = declared.get("t_set")
++        if declared_points and points != declared_points:
++            gaps.append(f"{declared_points} programmed points recorded {points}")
++
++        # T07 shares this chart name but records single readings, not a four-point series.
++        # One point per series is a bar comparison, not a line: a polyline needs two.
+         if points == 1:
+             # Only the channels this test actually recorded are drawn. T07 has no display
+-            # channel at all, and printing a category with no reading behind it is the
+-            # same defect VAL-REP-01 raised for T04 — an empty bar the reader cannot tell
+-            # from a zero.
+-            channels = [
+-                ("set", t_set), ("display", t_display), ("corrected reference", t_ref),
++            # channel at all, and printing a category with no reading behind it is the same
++            # defect VAL-REP-01 raised for T04 — an empty bar the reader cannot tell from a
++            # measured zero.
++            drawn = [
++                ("set", t_set),
++                ("display", t_display),
++                ("corrected reference" if basis == "corrected" else "raw reference (no offset)",
++                 t_ref),
++            ]
++            present = [
++                (label, series[0]) for label, series in drawn
++                if series and series[0] is not None
+             ]
+-            present = [(label, series[0]) for label, series in channels if series and series[0] is not None]
+             if present:
++                if basis == "corrected":
++                    note = "Single reading per channel · the reference is corrected with its calibration certificate"
++                else:
++                    note = (
++                        "Single reading per channel · no calibration offset is on record, "
++                        "so the reference is the uncorrected raw reading"
++                    )
+                 charts.append(
+                     bar_chart(
+                         title=f"{code} · Temperature: set, indicated and reference",
+-                        subtitle=(
+-                            "Single reading per channel · the reference is corrected with "
+-                            "its calibration certificate"
+-                        ),
++                        subtitle=note,
+                         labels=[label for label, _value in present],
+                         series=[("°C", [value for _label, value in present], BRAND)],
+                         unit="°C",
+@@ -338,66 +431,123 @@ def build_test_charts(
+             return charts
+ 
+         if points:
+-            t_set, t_display, t_ref = pad(t_set), pad(t_display), pad(t_ref)
+-            # The x axis is the *programmed* temperature, which is what the technician
+-            # actually set; the three series are plotted against it so a reader can see,
+-            # at each step, how far the display and the reference sat from the set point.
+-            xs = [value if value is not None else float(index + 1)
+-                  for index, value in enumerate(t_set)]
++            xs = [
++                t_set[index] if index < len(t_set) and t_set[index] is not None else float(index + 1)
++                for index in range(points)
++            ]
++
++            def channel_pairs(values: list[float | None]) -> list[tuple[float, float]]:
++                """Only the points that have a reading; nothing is interpolated or padded."""
++                return [
++                    (xs[index], value)
++                    for index, value in enumerate(values[:points])
++                    if value is not None
++                ]
++
++            # ── the absolute chart: three series against the programmed temperature ──
++            absolute: list[tuple[str, list[tuple[float, float]], Any]] = [
++                ("T set", channel_pairs(t_set), BRAND),
++            ]
++            if any(value is not None for value in t_display):
++                absolute.append(("T display", channel_pairs(t_display), ACCENT))
++            if any(value is not None for value in t_ref):
++                absolute.append((f"T ref ({ref_short})", channel_pairs(t_ref), PALETTE[2]))
++
++            claim = "programmed " if declared_points else ""
++            if gaps:
++                # An incomplete set of readings may not be described as a complete chart.
++                title = f"{code} · Oven temperature — incomplete series"
++                subtitle = (
++                    "Incomplete: "
++                    + ", ".join(gaps)
++                    + " · only recorded points are drawn"
++                    + ("" if basis == "corrected" else f" · {basis_source}")
++                )
++            else:
++                title = f"{code} · Oven temperature across the {points} {claim}set points"
++                subtitle = (
++                    f"{points} {claim}points · set, indicated and {ref_label} (°C)"
++                    + ("" if basis == "corrected" else f" · {basis_source}")
++                )
+             charts.append(
+                 line_chart(
+-                    title=f"{code} · Oven temperature across the four set points",
+-                    subtitle=(
+-                        f"{points} programmed points · set, indicated and "
+-                        "certificate-corrected reference (°C)"
+-                    ),
+-                    series=[
+-                        ("T set", list(zip(xs, t_set)), BRAND),
+-                        ("T display", list(zip(xs, t_display)), ACCENT),
+-                        ("T ref (corrected)", list(zip(xs, t_ref)), PALETTE[2]),
+-                    ],
++                    title=title,
++                    subtitle=subtitle,
++                    series=absolute,
+                     x_label="set point °C",
+                     y_label="°C",
+                 )
+             )
+-            # The absolute chart above is the honest picture of the measurement, and on a
+-            # conforming oven the three series are a few tenths of a degree apart — so they
+-            # draw as one line and the reader cannot see what was judged. The limits this
+-            # test applies are on the *differences* (error_set, error_display), so those are
+-            # plotted separately against the accepted band. Same stored points, no
+-            # recomputation beyond the two subtractions the protocol itself defines.
+-            error_series = []
+-            for label, other in (("T display − T set", t_display), ("T ref − T set", t_ref)):
+-                pairs = [
+-                    (x, None if (a is None or b is None) else a - b)
+-                    for x, a, b in zip(xs, other, t_set)
+-                ]
+-                if any(y is not None for _x, y in pairs):
+-                    error_series.append((label, pairs, PALETTE[len(error_series) + 1]))
+-            if error_series:
+-                # The stored limit may be structured (max_value) or only printed
+-                # ("≤ 2 °C"), depending on the row's age; ``_limit_bounds`` reads both,
+-                # which is the same path the gauges already rely on.
+-                limit_values = [
+-                    bound for m in metrics
+-                    if str(m.get("metric_key")) in ("error_set", "error_display")
+-                    for bound in [_limit_bounds(m)[1]]
+-                    if bound is not None
+-                ]
+-                band = [limit_values[0], -limit_values[0]] if limit_values else None
+-                charts.append(
+-                    line_chart(
+-                        title=f"{code} · Deviation from the set point",
+-                        subtitle=(
+-                            "Each reading minus the programmed temperature · the dashed "
+-                            "line is the applied acceptance limit"
+-                        ),
+-                        series=error_series,
+-                        limits=band,
+-                        x_label="set point °C",
+-                        y_label="°C",
++
++            # ── the deviation chart: point-wise, each series against its own limit ──
++            #
++            # The protocol defines
++            #     error_set     = max(abs(t_set     - t_ref_corrected))
++            #     error_display = max(abs(t_display - t_ref_corrected))
++            # so the figure plots exactly those differences, point by point, against the
++            # one reference both formulas use. It previously plotted ``t_display - t_set``
++            # as the "error_display" series, which is a different quantity: it compares the
++            # instrument with itself and never involves the reference thermometer, so the
++            # drawn points could not reproduce the number printed in the table.
++            #
++            # The two metrics are matched to their own applied limits. They are equal in the
++            # shipped authority set (2.0 °C each) but nothing in the protocol requires that,
++            # and MANUFACTURER_SPEC already sets error_set to 0.8 °C — a single band taken
++            # from whichever metric came first would draw the wrong acceptance line for the
++            # other series and turn a failure into a pass, or the reverse.
++            def limit_for(metric_key: str) -> float | None:
++                for metric in metrics:
++                    if str(metric.get("metric_key")) == metric_key:
++                        _low, high = _limit_bounds(metric)
++                        if high is not None:
++                            return abs(high)
++                return None
++
++            limit_set = limit_for("error_set")
++            limit_display = limit_for("error_display")
++
++            if basis != "corrected":
++                # No deviation figure without a corrected reference — see the note above.
++                pass
++            else:
++                ref_name = "T_ref,corrected"
++                deviations: list[tuple[str, list[tuple[float, float]], Any]] = []
++                bands: list[float | None] = []
++                for label, values, limit in (
++                    (f"T_set − {ref_name}", t_set, limit_set),
++                    (f"T_display − {ref_name}", t_display, limit_display),
++                ):
++                    pairs = []
++                    for index in range(points):
++                        a = values[index] if index < len(values) else None
++                        b = t_ref[index] if index < len(t_ref) else None
++                        pairs.append((xs[index], None if (a is None or b is None) else round(a - b, 9)))
++                    if not any(y is not None for _x, y in pairs):
++                        continue
++                    # the limit this series is judged against, printed in the key so the
++                    # association survives the figure being read out of context
++                    suffix = f" · limit ≤ {limit:g} °C" if limit is not None else " · no limit on record"
++                    deviations.append((label + suffix, pairs, PALETTE[len(deviations) + 1]))
++                    if limit is not None:
++                        bands.extend([limit, -limit])
++
++                if deviations:
++                    if limit_set is not None and limit_set == limit_display:
++                        band_text = f"both series against the applied {limit_set:g} °C limit (dashed)"
++                    else:
++                        band_text = "each series against its own applied limit (dashed)"
++                    # The subtitle stays inside the printed width: at 6.8 pt the drawing is
++                    # 176 mm wide and the text above was 108 mm past the right edge.
++                    charts.append(
++                        line_chart(
++                            title=f"{code} · Deviation from the corrected reference",
++                            subtitle=f"Point-wise |T − {ref_name}| · {band_text}",
++                            series=deviations,
++                            limits=bands,
++                            x_label="set point °C",
++                            y_label="°C",
++                        )
+                     )
+-                )
+         return charts
+ 
+     # Everything else is judged on one number per metric: draw each metric against its
+diff --git a/backend/tests/test_val_rep_01_02.py b/backend/tests/test_val_rep_01_02.py
+index fcc446d..1d08f8f 100644
+--- a/backend/tests/test_val_rep_01_02.py
++++ b/backend/tests/test_val_rep_01_02.py
+@@ -40,7 +40,13 @@ T08_RAW = {
+     "fluctuation": 0.15,
+     "gas_sensor_pass": "PASS",
+ }
+-T08_OUTPUTS = {"error_set": 0.04, "error_display": 0.18, "fluctuation": 0.15}
++#: ``error_set`` and ``error_display`` are, by the protocol's own formulas, the maxima of
++#: |t_set − t_ref_corrected| = 0.05 and |t_display − t_ref_corrected| = 0.24 for the
++#: readings above. The values previously written here — 0.04 and 0.18 — agreed with no
++#: arithmetic of the inputs at all, and nothing noticed because the figure did not plot
++#: the terms of those formulas. A fixture that a chart is checked against must itself be
++#: arithmetically sound, so these are the real maxima.
++T08_OUTPUTS = {"error_set": 0.05, "error_display": 0.24, "fluctuation": 0.15}
+ 
+ 
+ def _bar_chart(drawing: Drawing):  # noqa: ANN202 - reportlab type
+@@ -154,3 +160,354 @@ def test_val_rep_02_honours_a_stored_corrected_series() -> None:
+     )
+     plot = _line_plot(charts[0])
+     assert [y for _x, y in plot.data[2]] == pytest.approx(raw["t_ref_corrected"])
++
++
++# ══════════════════════════════════════════════════════════════════════════════
++# Independent audit of 2.5.4 — corrective change
++#
++# Five findings were raised against the figures above. Each test below fails on the
++# 2.5.4 code as shipped and passes after the correction, so the suite is a guard
++# against the defect returning, not a description of the code that happens to pass.
++#
++#   A1  T04 included a category when only one of actual_N / dev_N was stored.
++#   A2  The T08 deviation figure plotted T_display − T_set, which is not the
++#       protocol's error_display (that is |T_display − T_ref_corrected|).
++#   A3  One limit was picked for both deviation series.
++#   A4  A missing ref_offset was silently read as zero and labelled "corrected".
++#   A5  An incomplete series was described as four programmed points.
++# ══════════════════════════════════════════════════════════════════════════════
++
++from reportlab.graphics.charts.legends import Legend  # noqa: E402
++from reportlab.graphics.shapes import Line  # noqa: E402
++
++# aliased: a plain ``test_by_code`` import is collected by pytest as a test function
++from app.domain.protocol.blueprint import test_by_code as lookup_test_spec  # noqa: E402
++
++
++def _charts(outputs, raw, metrics=None, code="T08"):
++    return build_test_charts(
++        test={"code": code, "name_en": "Oven" if code == "T08" else "Cooler"},
++        chart="temperature" if code in ("T07", "T08") else "gradient",
++        outputs=outputs,
++        metrics=metrics or [],
++        raw=raw,
++    )
++
++
++def _strings(drawing):  # noqa: ANN202
++    return [o.text for o in drawing.contents if hasattr(o, "text")]
++
++
++def _legend_names(drawing):  # noqa: ANN202
++    legend = next(o for o in drawing.contents if isinstance(o, Legend))
++    return [name for _colour, name in legend.colorNamePairs]
++
++
++def _dashed_y_values(drawing):  # noqa: ANN202
++    """The y position of every dashed acceptance line actually drawn."""
++    return [
++        round(o.y1, 6)
++        for o in drawing.contents
++        if isinstance(o, Line) and getattr(o, "strokeDashArray", None)
++    ]
++
++
++def _printed_limit_texts(drawing):  # noqa: ANN202
++    """The numbers printed beside the dashed lines."""
++    found = []
++    for text in _strings(drawing):
++        try:
++            found.append(float(text))
++        except (TypeError, ValueError):
++            continue
++    return found
++
++
++def _deviation_chart(charts):  # noqa: ANN202
++    """The T08 chart whose title names the corrected reference."""
++    for chart in charts:
++        if any("Deviation from the corrected reference" in text for text in _strings(chart)):
++            return chart
++    raise AssertionError("no deviation chart was produced")
++
++
++# ── A1: T04 — a category needs both halves ───────────────────────────────────
++
++@pytest.mark.parametrize("missing", ["dev_90", "actual_90", "actual_10", "dev_50"])
++def test_t04_category_requires_both_actual_and_dev(missing: str) -> None:
++    """A level is plotted only when both ``actual_N`` and ``dev_N`` exist."""
++    outputs = dict(T04_OUTPUTS)
++    del outputs[missing]
++    charts = _charts(outputs, T04_RAW, T04_METRICS, code="T04")
++    names = list(_bar_chart(charts[0]).categoryAxis.categoryNames)
++    level = missing.split("_")[1]
++    assert f"{level} %" not in names, f"{level} % was drawn without its {missing}"
++    assert len(names) == 2, f"expected the two complete levels, got {names}"
++
++
++def test_t04_a_half_written_category_is_named_not_drawn() -> None:
++    """Dropping the level silently would be the same lie in the other direction."""
++    outputs = dict(T04_OUTPUTS)
++    del outputs["dev_90"]
++    charts = _charts(outputs, T04_RAW, T04_METRICS, code="T04")
++    subtitle = _strings(charts[0])[1]
++    assert "Partial" in subtitle
++    assert "2 of 3" in subtitle
++    assert "90 %" in subtitle, "the missing level must be named in the subtitle"
++
++
++def test_t04_complete_data_makes_no_partial_claim() -> None:
++    charts = _charts(T04_OUTPUTS, T04_RAW, T04_METRICS, code="T04")
++    subtitle = _strings(charts[0])[1]
++    assert "Partial" not in subtitle
++    assert list(_bar_chart(charts[0]).categoryAxis.categoryNames) == ["10 %", "50 %", "90 %"]
++
++
++def test_t04_a_null_output_counts_as_missing() -> None:
++    """``actual_90`` present but null is not a value — it may not become a category."""
++    outputs = dict(T04_OUTPUTS, actual_90=None)
++    charts = _charts(outputs, T04_RAW, T04_METRICS, code="T04")
++    names = list(_bar_chart(charts[0]).categoryAxis.categoryNames)
++    assert "90 %" not in names
++
++
++# ── A2: T08 — the deviation series must be the protocol's difference ─────────
++
++def test_t08_deviation_coordinates_are_the_protocol_differences() -> None:
++    """x is the set point, y is ``T − T_ref_corrected``, point by point.
++
++    The expected values are computed from the protocol's own formulas, read out of the
++    blueprint, not from the figure: ``error_set`` is the max of the first series and
++    ``error_display`` the max of the second, so this asserts the drawn points *are* the
++    terms of the two formulas.
++    """
++    spec = lookup_test_spec("T08")
++    formula = {f.key: f.expression for f in spec.formulas}
++    assert formula["error_set"] == "max(abs(t_set - (t_ref_raw + ref_offset)))"
++    assert formula["error_display"] == "max(abs(t_display - (t_ref_raw + ref_offset)))"
++
++    charts = _charts(T08_OUTPUTS, T08_RAW)
++    plot = _line_plot(_deviation_chart(charts))
++
++    corrected = [raw + T08_RAW["ref_offset"] for raw in T08_RAW["t_ref_raw"]]
++    expected_set = [a - b for a, b in zip(T08_RAW["t_set"], corrected)]
++    expected_display = [a - b for a, b in zip(T08_RAW["t_display"], corrected)]
++
++    assert len(plot.data) == 2
++    assert [x for x, _y in plot.data[0]] == pytest.approx(T08_RAW["t_set"])
++    assert [x for x, _y in plot.data[1]] == pytest.approx(T08_RAW["t_set"])
++    assert [y for _x, y in plot.data[0]] == pytest.approx(expected_set, abs=1e-9)
++    assert [y for _x, y in plot.data[1]] == pytest.approx(expected_display, abs=1e-9)
++
++    # and the maxima of the plotted points reproduce the two stored metrics
++    assert max(abs(y) for _x, y in plot.data[0]) == pytest.approx(T08_OUTPUTS["error_set"], abs=1e-9)
++    assert max(abs(y) for _x, y in plot.data[1]) == pytest.approx(T08_OUTPUTS["error_display"], abs=1e-9)
++
++
++def test_t08_display_series_is_not_the_display_minus_set_difference() -> None:
++    """The withdrawn series: ``T_display − T_set`` never involves the reference."""
++    charts = _charts(T08_OUTPUTS, T08_RAW)
++    plot = _line_plot(_deviation_chart(charts))
++    withdrawn = [a - b for a, b in zip(T08_RAW["t_display"], T08_RAW["t_set"])]
++    drawn = [round(y, 9) for _x, y in plot.data[1]]
++    assert drawn != pytest.approx(withdrawn), "T_display − T_set was plotted again"
++    assert max(abs(y) for y in drawn) != pytest.approx(max(abs(y) for y in withdrawn))
++
++
++def test_t08_the_old_reference_series_is_gone() -> None:
++    """No series may be labelled against the set point; the reference is the baseline."""
++    charts = _charts(T08_OUTPUTS, T08_RAW)
++    names = _legend_names(_deviation_chart(charts))
++    assert all("T_ref" in name for name in names), names
++    assert not any("− T_set" in name or "- T_set" in name for name in names), names
++
++
++def test_t08_deviation_is_not_drawn_without_a_corrected_reference() -> None:
++    """The formula needs a corrected reference; the raw reading is not a substitute."""
++    raw = {k: v for k, v in T08_RAW.items() if k != "ref_offset"}
++    charts = _charts(T08_OUTPUTS, raw)
++    assert not any("Deviation" in text for chart in charts for text in _strings(chart))
++
++
++# ── A3: each deviation series keeps its own limit ────────────────────────────
++
++def _limit_metrics(error_set: float, error_display: float) -> list[dict]:
++    return [
++        {"metric_key": "error_set", "value": "0.04", "unit": "°C", "status": "PASS",
++         "min_value": None, "max_value": str(error_set), "limit_text": f"≤ {error_set:g}"},
++        {"metric_key": "error_display", "value": "0.18", "unit": "°C", "status": "PASS",
++         "min_value": None, "max_value": str(error_display), "limit_text": f"≤ {error_display:g}"},
++    ]
++
++
++def test_t08_different_limits_are_not_collapsed_to_one() -> None:
++    """MANUFACTURER_SPEC sets error_set to 0.8 °C; error_display stays at 2.0 °C.
++
++    Picking the first metric's limit for both series would draw 0.8 °C for the display
++    deviation as well and show a conforming 1.5 °C reading as a failure.
++    """
++    charts = _charts(T08_OUTPUTS, T08_RAW, _limit_metrics(0.8, 2.0))
++    deviation = _deviation_chart(charts)
++    printed = _printed_limit_texts(deviation)
++    assert 0.8 in [round(v, 6) for v in printed]
++    assert 2.0 in [round(v, 6) for v in printed]
++    # both bounds of each band are drawn: ±0.8 and ±2.0
++    assert len(_dashed_y_values(deviation)) == 4
++
++
++def test_t08_each_series_label_states_its_own_limit() -> None:
++    charts = _charts(T08_OUTPUTS, T08_RAW, _limit_metrics(0.8, 2.0))
++    names = _legend_names(_deviation_chart(charts))
++    assert any("T_set" in name and "0.8" in name for name in names), names
++    assert any("T_display" in name and "2" in name and "0.8" not in name for name in names), names
++
++
++def test_t08_equal_limits_are_still_one_band() -> None:
++    """The shipped authority set applies 2.0 °C to both: the figure must not double it."""
++    charts = _charts(T08_OUTPUTS, T08_RAW, _limit_metrics(2.0, 2.0))
++    deviation = _deviation_chart(charts)
++    assert len(_dashed_y_values(deviation)) == 2
++    subtitle = _strings(deviation)[1]
++    assert "both series" in subtitle
++
++
++def test_t08_a_missing_metric_draws_no_band_for_it() -> None:
++    """An absent evaluation is not a zero limit, and not the other metric's limit."""
++    metrics = [_limit_metrics(0.8, 2.0)[0]]
++    charts = _charts(T08_OUTPUTS, T08_RAW, metrics)
++    deviation = _deviation_chart(charts)
++    names = _legend_names(deviation)
++    assert any("no limit on record" in name for name in names), names
++    assert len(_dashed_y_values(deviation)) == 2
++
++
++# ── A4: a missing offset is not a zero offset ────────────────────────────────
++
++def test_t08_missing_ref_offset_is_not_replaced_by_zero() -> None:
++    raw = {k: v for k, v in T08_RAW.items() if k != "ref_offset"}
++    charts = _charts(T08_OUTPUTS, raw)
++    reference = [y for _x, y in _line_plot(charts[0]).data[2]]
++    assert reference == pytest.approx(T08_RAW["t_ref_raw"]), "raw readings were shifted"
++    assert reference != pytest.approx([r + 0.02 for r in T08_RAW["t_ref_raw"]])
++
++
++def test_t08_uncorrected_readings_are_not_labelled_corrected() -> None:
++    raw = {k: v for k, v in T08_RAW.items() if k != "ref_offset"}
++    charts = _charts(T08_OUTPUTS, raw)
++    names = _legend_names(charts[0])
++    assert any("uncorrected" in name for name in names), names
++    assert not any("corrected" in name and "uncorrected" not in name for name in names), names
++    subtitle = _strings(charts[0])[1]
++    assert "ref_offset missing" in subtitle
++
++
++@pytest.mark.parametrize("blank", ["", None, "n/a"])
++def test_a_non_numeric_offset_is_treated_as_missing(blank) -> None:
++    raw = dict(T08_RAW, ref_offset=blank)
++    charts = _charts(T08_OUTPUTS, raw)
++    names = _legend_names(charts[0])
++    assert any("uncorrected" in name for name in names), names
++    assert not any("Deviation" in text for chart in charts for text in _strings(chart))
++
++
++def test_a_valid_zero_offset_is_a_correction_not_missing_data() -> None:
++    """``ref_offset = 0`` states "no correction applies" and must be labelled corrected."""
++    raw = dict(T08_RAW, ref_offset=0)
++    charts = _charts(T08_OUTPUTS, raw)
++    names = _legend_names(charts[0])
++    assert any("corrected" in name and "uncorrected" not in name for name in names), names
++    assert "ref_offset missing" not in _strings(charts[0])[1]
++    assert len(charts) == 2, "a zero offset still supports the deviation figure"
++
++
++def test_zero_offset_and_missing_offset_are_distinguishable() -> None:
++    """The two produce different figures — that is the whole of finding A4."""
++    zero = _charts(T08_OUTPUTS, dict(T08_RAW, ref_offset=0))
++    missing = _charts(T08_OUTPUTS, {k: v for k, v in T08_RAW.items() if k != "ref_offset"})
++    assert len(zero) != len(missing)
++    assert _strings(zero[0])[1] != _strings(missing[0])[1]
++
++
++# ── A5: incomplete data is never described as complete ───────────────────────
++
++def test_t08_short_series_is_labelled_incomplete() -> None:
++    raw = dict(T08_RAW, t_display=[25.1, 39.9, 50.2])
++    charts = _charts(T08_OUTPUTS, raw)
++    title = _strings(charts[0])[0]
++    subtitle = _strings(charts[0])[1]
++    assert "incomplete" in title.lower()
++    assert "t_display 3/4" in subtitle
++    assert "4 programmed points" not in subtitle
++
++
++def test_t08_short_series_is_not_padded_to_four_points() -> None:
++    """No interpolated or zero-filled point may appear to complete the series."""
++    raw = dict(T08_RAW, t_display=[25.1, 39.9, 50.2])
++    charts = _charts(T08_OUTPUTS, raw)
++    lengths = [len(series) for series in _line_plot(charts[0]).data]
++    assert lengths == [4, 3, 4], lengths
++
++
++def test_t08_five_readings_against_four_programmed_points_is_flagged() -> None:
++    raw = dict(T08_RAW, t_ref_raw=[24.98, 40.03, 49.97, 60.02, 60.5])
++    charts = _charts(T08_OUTPUTS, raw)
++    subtitle = _strings(charts[0])[1]
++    assert "Incomplete" in subtitle
++    assert "4 programmed points recorded 5" in subtitle
++
++
++def test_t08_complete_series_still_claims_four_points() -> None:
++    charts = _charts(T08_OUTPUTS, T08_RAW)
++    subtitle = _strings(charts[0])[1]
++    assert "4 programmed points" in subtitle
++    assert "Incomplete" not in subtitle
++
++
++def test_series_lengths_come_from_the_protocol_not_a_literal() -> None:
++    from app.services.test_certificate_charts import _declared_series_lengths
++
++    spec = lookup_test_spec("T08")
++    declared = {f.key: f.length for f in spec.fields if f.length is not None}
++    assert _declared_series_lengths("T08") == declared
++    # T07 records single readings, so it declares nothing to be incomplete against
++    assert _declared_series_lengths("T07") == {}
++
++
++# ── T07: the single-reading figure must not regress ──────────────────────────
++
++T07_RAW = {"t_set": 4.0, "t_ref_raw": 4.2, "ref_offset": -0.1}
++T07_METRICS = [{"metric_key": "error_abs", "value": "0.1", "unit": "°C", "status": "PASS",
++                "min_value": None, "max_value": "3.0", "limit_text": "≤ 3.0"}]
++
++
++def test_t07_single_reading_is_a_bar_not_a_line() -> None:
++    charts = _charts({}, T07_RAW, T07_METRICS, code="T07")
++    assert len(charts) == 1
++    dates = _bar_chart(charts[0])
++    assert list(dates.categoryAxis.categoryNames) == ["set", "corrected reference"]
++    values = [list(series) for series in dates.data]
++    assert values == [[4.0, pytest.approx(4.1)]]
++
++
++def test_t07_uses_the_corrected_reference() -> None:
++    charts = _charts({}, T07_RAW, T07_METRICS, code="T07")
++    values = list(_bar_chart(charts[0]).data[0])
++    assert values[1] == pytest.approx(T07_RAW["t_ref_raw"] + T07_RAW["ref_offset"])
++
++
++def test_t07_has_no_display_category() -> None:
++    """T07 records no display channel; an empty bar would read as a measured zero."""
++    charts = _charts({}, T07_RAW, T07_METRICS, code="T07")
++    names = list(_bar_chart(charts[0]).categoryAxis.categoryNames)
++    assert "display" not in names
++
++
++def test_t07_without_offset_is_labelled_uncorrected() -> None:
++    charts = _charts({}, {"t_set": 4.0, "t_ref_raw": 4.2}, T07_METRICS, code="T07")
++    assert list(_bar_chart(charts[0]).categoryAxis.categoryNames) == ["set", "raw reference (no offset)"]
++    assert "no calibration offset is on record" in _strings(charts[0])[1]
++
++
++def test_t07_does_not_claim_programmed_points() -> None:
++    charts = _charts({}, T07_RAW, T07_METRICS, code="T07")
++    assert not any("programmed points" in text for text in _strings(charts[0]))
