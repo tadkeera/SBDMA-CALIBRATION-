@@ -1,10 +1,10 @@
-fastapi==0.165.0
-uvicorn[standard]==0.54.0
+fastapi==0.165.1
+uvicorn[standard]==0.55.0
 sqlalchemy[asyncio]==2.1.9
 asyncpg==0.32.0
 alembic==1.20.1
 pydantic==2.14.4
-pydantic-settings==2.16.3
+pydantic-settings==2.16.4
 # Replaces python-jose[cryptography] in 2.5.3. jose carried PYSEC-2026-4298 with no fix
 # version and pulled in python-ecdsa, whose Minerva advisory upstream will not fix. The
 # platform signs exactly one algorithm (HS256), so neither dependency earned its place.
@@ -16,7 +16,7 @@ pyjwt==2.15.1
 # that did not touch MFA still passed. CI caught it; this line is why it cannot happen
 # again.
 cryptography==50.0.2
-pyotp==2.12.1
+pyotp==2.12.4
 argon2-cffi==25.1.0
 psycopg[binary]==3.3.9
 email-validator==2.4.0
